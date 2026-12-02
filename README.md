@@ -163,7 +163,7 @@ Swift receives these as `TilePlan`, `TileRun`, `TileSummary` and
 
 ## Changes to the SDK
 
-The copy under `Sources/CImageProcessingSDK` differs from upstream commit
+The copy under `Sources/CImageProcessingSDK` improves on upstream commit
 287e32a in three ways:
 
 - **Sleeping workers.** Upstream, a worker that finds its queue empty calls
