@@ -41,7 +41,7 @@ Every function of the SDK's C API is reachable from the app.
 |--------------------------|------------------------------|--------------------------------------------------------------|
 | Blur, Tiled              | Apply Blur (r=20)            | `ipsdk_process_blur(img, radius, rows, cols)`                |
 | Blur, Direct             | none                         | `ipsdk_blur_direct(src, dst, radius)`                        |
-| Resize, Tiled            | Apply Resize (300x300)       | `ipsdk_process_resize(img, rows, cols)`                      |
+| Resize, Tiled            | Apply Resize (300x300)       | `ipsdk_process_resize_to(img, cols * tile, rows * tile, rows, cols)`; the Qt client's fixed 300 × 300 is `ipsdk_process_resize` |
 | Resize, Direct           | none                         | `ipsdk_resize_direct(src, dst, width, height)`               |
 | Grayscale                | Apply Grayscale              | `ipsdk_process_grayscale(img, rows, cols)`                   |
 | Sharpen                  | Apply Sharpen                | `ipsdk_process_sharpen(img, amount, radius, threshold, 1, 1)`|
@@ -52,6 +52,7 @@ Every function of the SDK's C API is reachable from the app.
 | Sepia                    | none (new in this copy)      | `ipsdk_process_sepia(img, rows, cols)`                       |
 | Sobel                    | none (new in this copy)      | `ipsdk_process_sobel(img, 1, 1)`, or the grid with "Use the tile grid" |
 | Rotate / Flip            | none (new in this copy)      | `ipsdk_transform_direct(src, dst, transform)`                |
+| Crop                     | none (new in this copy)      | `ipsdk_crop_direct(src, dst, x, y, width, height)`           |
 
 Defaults are the Qt client's: a 4 × 8 grid, blur radius 20, sharpen
 2.2 / 6.0 / 12 on the whole image. As in the Qt client, every filter is applied
@@ -180,13 +181,15 @@ three ways:
   combines two of them into one pass. `SobelOperation` is tiled as well
   (`ipsdk_process_sobel`). `TransformOperation` rotates by quarter turns and
   flips; it moves pixels across the whole image, so it is one direct call,
-  `ipsdk_transform_direct`. The tiled calls each have an `_ex` variant.
+  `ipsdk_transform_direct`. `CropOperation` cuts a rectangle out of the
+  image, also as a direct call, `ipsdk_crop_direct`. The tiled calls each
+  have an `_ex` variant.
   Upstream's `GrayscaleOperation` is removed; the grayscale matrix gives the
   same bytes, which the golden-hash test checks.
 - **Progress and cancel.** `ipsdk_process_*_ex`, `ipsdk_progress_t`,
   `ipsdk_cancel_*` and `ipsdk_worker_count`, described above. The original
   `ipsdk_process_*` calls are unchanged in behaviour and output.
 
-`Scripts/sync-sdk.sh` copies upstream over these files and would undo all three.
+## License
 
-
+Released under the MIT License. See [LICENSE](LICENSE).

@@ -264,7 +264,7 @@ public final class ImageProcessor: @unchecked Sendable {
             guard (0...Int(Int32.max / 2)).contains(radius) else { throw ProcessingError.invalidRadius }
             operation.operation = Int32(IPOBS_OP_BLUR)
             operation.radius = Int32(radius)
-        case .resize, .resizeDirect:
+        case .resize, .resizeDirect, .resizeTiled:
             operation.operation = Int32(IPOBS_OP_RESIZE)
         case .grayscale:
             operation.operation = Int32(IPOBS_OP_GRAYSCALE)
@@ -293,7 +293,7 @@ public final class ImageProcessor: @unchecked Sendable {
             operation.green = Int32(green)
             operation.blue = Int32(blue)
             operation.tint_amount = amount
-        case .transform:
+        case .transform, .crop:
             throw ProcessingError.invalidParameter
         }
 
@@ -340,6 +340,11 @@ public final class ImageProcessor: @unchecked Sendable {
                   width <= Int(Int32.max), height <= Int(Int32.max),
                   width * height <= Int(Int32.max) / PixelBuffer.channels
             else { throw ProcessingError.invalidSize }
+        case let .resizeTiled(width, height):
+            guard width >= grid.cols, height >= grid.rows,
+                  width <= Int(Int32.max), height <= Int(Int32.max),
+                  width * height <= Int(Int32.max) / PixelBuffer.channels
+            else { throw ProcessingError.invalidSize }
         case let .brightnessContrast(brightness, contrast):
             guard ImageFilter.brightnessRange.contains(brightness), ImageFilter.contrastRange.contains(contrast)
             else { throw ProcessingError.invalidParameter }
@@ -349,6 +354,10 @@ public final class ImageProcessor: @unchecked Sendable {
                   ImageFilter.tintChannelRange.contains(blue),
                   ImageFilter.tintAmountRange.contains(amount)
             else { throw ProcessingError.invalidParameter }
+        case let .crop(rect):
+            guard rect.x >= 0, rect.y >= 0, rect.width > 0, rect.height > 0,
+                  rect.x <= buffer.width - rect.width, rect.y <= buffer.height - rect.height
+            else { throw ProcessingError.invalidSize }
         case .resize, .grayscale, .sharpen, .composite, .invert, .sepia, .sobel, .transform:
             break
         }
@@ -437,6 +446,8 @@ public final class ImageProcessor: @unchecked Sendable {
             return ipsdk_process_blur(&image, Int32(radius), rows, cols)
         case .resize:
             return ipsdk_process_resize(&image, rows, cols)
+        case let .resizeTiled(width, height):
+            return ipsdk_process_resize_to(&image, Int32(width), Int32(height), rows, cols)
         case .grayscale:
             return ipsdk_process_grayscale(&image, rows, cols)
         case let .sharpen(amount, radius, threshold):
@@ -453,7 +464,7 @@ public final class ImageProcessor: @unchecked Sendable {
             return ipsdk_process_sobel(&image, rows, cols)
         case let .tint(red, green, blue, amount):
             return ipsdk_process_tint(&image, Int32(red), Int32(green), Int32(blue), amount, rows, cols)
-        case .blurDirect, .resizeDirect, .transform:
+        case .blurDirect, .resizeDirect, .transform, .crop:
             return -1
         }
     }
@@ -474,6 +485,10 @@ public final class ImageProcessor: @unchecked Sendable {
                 return ipobs_process_blur(&image, Int32(radius), rows, cols, tileCallback, context, &report)
             case .resize:
                 return ipobs_process_resize(&image, rows, cols, tileCallback, context, &report)
+            case let .resizeTiled(width, height):
+                return ipobs_process_resize_to(
+                    &image, Int32(width), Int32(height), rows, cols, tileCallback, context, &report
+                )
             case .grayscale:
                 return ipobs_process_grayscale(&image, rows, cols, tileCallback, context, &report)
             case let .sharpen(amount, radius, threshold):
@@ -496,7 +511,7 @@ public final class ImageProcessor: @unchecked Sendable {
                 return ipobs_process_tint(
                     &image, Int32(red), Int32(green), Int32(blue), amount, rows, cols, tileCallback, context, &report
                 )
-            case .blurDirect, .resizeDirect, .transform:
+            case .blurDirect, .resizeDirect, .transform, .crop:
                 return -1
             }
         }
@@ -538,11 +553,16 @@ public final class ImageProcessor: @unchecked Sendable {
                 return observed
                     ? ipobs_resize_direct(&source, &destination, Int32(width), Int32(height), &report)
                     : ipsdk_resize_direct(&source, &destination, Int32(width), Int32(height))
+            case let .crop(rect):
+                let (x, y, w, h) = (Int32(rect.x), Int32(rect.y), Int32(rect.width), Int32(rect.height))
+                return observed
+                    ? ipobs_crop_direct(&source, &destination, x, y, w, h, &report)
+                    : ipsdk_crop_direct(&source, &destination, x, y, w, h)
             case let .transform(transform):
                 return observed
                     ? ipobs_transform_direct(&source, &destination, transform.rawValue, &report)
                     : ipsdk_transform_direct(&source, &destination, transform.rawValue)
-            case .blur, .resize, .grayscale, .sharpen, .composite,
+            case .blur, .resize, .resizeTiled, .grayscale, .sharpen, .composite,
                  .brightnessContrast, .invert, .sepia, .sobel, .tint:
                 return -1
             }

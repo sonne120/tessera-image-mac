@@ -110,6 +110,57 @@ final class NewFilterTests: XCTestCase {
         XCTAssertEqual(try apply([.rotateRight, .rotateRight, .rotateRight]), try apply([.rotateLeft]))
     }
 
+    func testTiledResizeToAGivenSize() throws {
+        let fixed = try run(.resize)
+        XCTAssertEqual(try run(.resizeTiled(width: 300, height: 300)), fixed)
+
+        let grid = TileGrid(rows: 2, cols: 3)
+        let out = try run(.resizeTiled(width: 3 * 40, height: 2 * 40), grid: grid)
+        XCTAssertEqual(out.width, 120)
+        XCTAssertEqual(out.height, 80)
+
+        let observed = try ImageProcessor.shared.applyObservedSynchronously(
+            .resizeTiled(width: 120, height: 80), to: source, grid: grid
+        )
+        XCTAssertEqual(observed.buffer, out)
+        XCTAssertEqual(observed.tiles.count, 6)
+        XCTAssertTrue(observed.tiles.allSatisfy { $0.outputRect.width == 40 && $0.outputRect.height == 40 })
+
+        XCTAssertThrowsError(try run(.resizeTiled(width: 2, height: 80), grid: grid)) { error in
+            XCTAssertEqual(error as? ProcessingError, .invalidSize)
+        }
+    }
+
+    func testCropCutsOutTheRectangle() throws {
+        let rect = TileRect(x: 30, y: 11, width: 100, height: 57)
+        let out = try run(.crop(rect))
+        XCTAssertEqual(out.width, 100)
+        XCTAssertEqual(out.height, 57)
+        XCTAssertEqual(pixel(out, 0, 0), pixel(source, 30, 11))
+        XCTAssertEqual(pixel(out, 99, 56), pixel(source, 129, 67))
+        XCTAssertEqual(pixel(out, 42, 20), pixel(source, 72, 31))
+
+        let whole = TileRect(x: 0, y: 0, width: source.width, height: source.height)
+        XCTAssertEqual(try run(.crop(whole)), source)
+
+        let observed = try ImageProcessor.shared.applyObservedSynchronously(.crop(rect), to: source)
+        XCTAssertEqual(observed.buffer, out)
+    }
+
+    func testCropOutsideTheImageIsRefused() {
+        let rects = [
+            TileRect(x: -1, y: 0, width: 10, height: 10),
+            TileRect(x: 0, y: 0, width: 0, height: 10),
+            TileRect(x: source.width - 5, y: 0, width: 6, height: 10),
+            TileRect(x: 0, y: source.height - 5, width: 10, height: 6),
+        ]
+        for rect in rects {
+            XCTAssertThrowsError(try run(.crop(rect))) { error in
+                XCTAssertEqual(error as? ProcessingError, .invalidSize)
+            }
+        }
+    }
+
     func testObservedCallsMatchThePlainOnes() throws {
         let filters: [ImageFilter] = [
             .invert, .sepia, .sobel, .brightnessContrast(brightness: -40, contrast: 0.7),

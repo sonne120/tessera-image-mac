@@ -145,6 +145,8 @@ public:
     bool processBlur(SDK_Image_t* image, int radius, int rows, int cols,
                      const ipsdk_progress_t* progress = nullptr);
     bool processResize(SDK_Image_t* image, int rows, int cols, const ipsdk_progress_t* progress = nullptr);
+    bool processResizeTo(SDK_Image_t* image, int width, int height, int rows, int cols,
+                         const ipsdk_progress_t* progress = nullptr);
     bool processGrayscale(SDK_Image_t* image, int rows, int cols, const ipsdk_progress_t* progress = nullptr);
     bool processSharpen(SDK_Image_t* image, double amount, double sigma, int threshold, int rows, int cols,
                         const ipsdk_progress_t* progress = nullptr);

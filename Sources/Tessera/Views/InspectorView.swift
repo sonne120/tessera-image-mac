@@ -60,6 +60,36 @@ struct InspectorView: View {
                 }
 
                 FilterCard(
+                    title: "Crop",
+                    subtitle: model.cropCoversImage ? "Drag on the image to select" : model.cropText,
+                    symbol: "crop",
+                    tint: Theme.crop,
+                    isEnabled: model.canCrop,
+                    action: { model.applyCrop() }
+                ) {
+                    VStack(spacing: 10) {
+                        Toggle(isOn: Binding(get: { model.cropMode }, set: { _ in model.toggleCropMode() })) {
+                            Text("Select on the image")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
+                        .tint(Theme.crop)
+                        .help("Drag on the image to mark the part to keep. Drag inside the selection to move it, drag its edges or corners to resize it, double-click to clear it. Then press Apply.")
+                        CropFields()
+                        if !model.cropCoversImage {
+                            Button("Clear selection") { model.clearCrop() }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 11))
+                                .foregroundStyle(Theme.crop)
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                        }
+                    }
+                }
+
+                FilterCard(
                     title: "Blur",
                     subtitle: model.blurDirect ? "Box blur \u{00B7} one thread" : "Box blur \u{00B7} \(model.gridText)",
                     symbol: model.blurFilter.symbol,
@@ -85,17 +115,30 @@ struct InspectorView: View {
                     title: "Resize",
                     subtitle: model.resizeDirect
                         ? "Any size \u{00B7} one thread"
-                        : "To 300 \u{00D7} 300 \u{00B7} \(model.gridText)",
+                        : model.resizeTiledText,
                     symbol: ImageFilter.resize.symbol,
                     tint: Theme.resize,
                     isEnabled: model.canApply,
                     action: { model.apply(model.resizeFilter) }
                 ) {
                     VStack(spacing: 10) {
-                        ModePicker(selection: $model.resizeDirect, tiled: "Tiled 300 \u{00D7} 300", direct: "Direct")
-                            .help("Tiled: ipsdk_process_resize, always 300 \u{00D7} 300. Direct: ipsdk_resize_direct to the size below.")
+                        ModePicker(
+                            selection: $model.resizeDirect,
+                            tiled: model.grid.tileCount == 1 ? "Tiled \u{00B7} 1 tile" : "Tiled \u{00B7} \(model.grid.tileCount) tiles",
+                            direct: "Custom size"
+                        )
+                            .help("Tiled: ipsdk_process_resize_to. Every tile of the grid becomes a square block, so the output size is columns \u{00D7} block by rows \u{00D7} block. Custom size: ipsdk_resize_direct to the size below, on one thread.")
                         if model.resizeDirect {
                             ResizeTargetFields()
+                        } else {
+                            ParameterSlider(
+                                label: "Tile size",
+                                valueText: "\(Int(model.resizeTileSide.rounded())) px",
+                                value: $model.resizeTileSide,
+                                range: 10...400,
+                                step: 5,
+                                tint: Theme.resize
+                            )
                         }
                     }
                 }
@@ -552,6 +595,55 @@ struct ResizeTargetFields: View {
             .textFieldStyle(.roundedBorder)
             .multilineTextAlignment(.trailing)
             .frame(width: 58)
+    }
+}
+
+struct CropFields: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                field("X", \.x)
+                field("Y", \.y)
+            }
+            HStack(spacing: 6) {
+                field("W", \.width)
+                field("H", \.height)
+            }
+        }
+        .font(.system(size: 11).monospacedDigit())
+        .controlSize(.small)
+        .disabled(!model.hasImage)
+    }
+
+    private func binding(_ part: KeyPath<TileRect, Int>) -> Binding<Int> {
+        Binding(
+            get: { model.cropRect?[keyPath: part] ?? 0 },
+            set: { value in
+                guard let rect = model.cropRect else { return }
+                model.setCrop(
+                    TileRect(
+                        x: part == \TileRect.x ? value : rect.x,
+                        y: part == \TileRect.y ? value : rect.y,
+                        width: part == \TileRect.width ? value : rect.width,
+                        height: part == \TileRect.height ? value : rect.height
+                    )
+                )
+            }
+        )
+    }
+
+    private func field(_ label: String, _ part: KeyPath<TileRect, Int>) -> some View {
+        HStack(spacing: 4) {
+            Text(label)
+                .foregroundStyle(.secondary)
+                .frame(width: 12, alignment: .leading)
+            TextField("", value: binding(part), format: .number.grouping(.never))
+                .textFieldStyle(.roundedBorder)
+                .multilineTextAlignment(.trailing)
+        }
+        .frame(maxWidth: .infinity)
     }
 }
 

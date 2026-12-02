@@ -104,6 +104,13 @@ struct TesseraApp: App {
                         .disabled(!model.canApply)
                 }
                 Divider()
+                Button(model.cropMode ? "Stop Selecting Crop" : "Select Crop Area") { model.toggleCropMode() }
+                    .keyboardShortcut("k", modifiers: .command)
+                    .disabled(!model.hasImage)
+                Button("Crop to Selection") { model.applyCrop() }
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .disabled(!model.canCrop)
+                Divider()
                 Button("Cancel") { model.cancel() }
                     .keyboardShortcut(".", modifiers: .command)
                     .disabled(!model.canCancel)

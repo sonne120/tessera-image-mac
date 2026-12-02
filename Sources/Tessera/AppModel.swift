@@ -34,6 +34,7 @@ final class AppModel: ObservableObject {
     @Published var resizeDirect = false
     @Published var resizeWidth = ImageFilter.resizeTarget
     @Published var resizeHeight = ImageFilter.resizeTarget
+    @Published var resizeTileSide = 100.0
 
     @Published var blurRadius = Double(ImageFilter.defaultBlurRadius)
     @Published var sharpenAmount = ImageFilter.defaultSharpenAmount
@@ -47,6 +48,11 @@ final class AppModel: ObservableObject {
     @Published var tintColor = AppModel.defaultTintColor
     @Published var tintAmount = ImageFilter.defaultTintAmount
     @Published var tintPerTile = false
+    @Published var cropMode = true
+    @Published var cropX = 0
+    @Published var cropY = 0
+    @Published var cropWidth = 0
+    @Published var cropHeight = 0
 
     private var replayPause: Task<Void, Never>?
     private var filterTask: Task<Void, Never>?
@@ -129,9 +135,57 @@ final class AppModel: ObservableObject {
         case .sharpen: return sharpenPerTile ? grid : .wholeImage
         case .sobel: return sobelPerTile ? grid : .wholeImage
         case .tint: return tintPerTile ? grid : .wholeImage
-        case .blurDirect, .resizeDirect, .transform: return .wholeImage
-        case .blur, .resize, .grayscale, .composite, .brightnessContrast, .invert, .sepia: return grid
+        case .blurDirect, .resizeDirect, .transform, .crop: return .wholeImage
+        case .blur, .resize, .resizeTiled, .grayscale, .composite, .brightnessContrast, .invert, .sepia: return grid
         }
+    }
+
+    var cropRect: TileRect? {
+        guard let buffer = currentStep?.buffer else { return nil }
+        guard cropWidth > 0, cropHeight > 0 else {
+            return TileRect(x: 0, y: 0, width: buffer.width, height: buffer.height)
+        }
+        let x = min(max(cropX, 0), buffer.width - 1)
+        let y = min(max(cropY, 0), buffer.height - 1)
+        let width = min(max(cropWidth, 1), buffer.width - x)
+        let height = min(max(cropHeight, 1), buffer.height - y)
+        return TileRect(x: x, y: y, width: width, height: height)
+    }
+
+    var cropCoversImage: Bool {
+        guard let buffer = currentStep?.buffer, let rect = cropRect else { return true }
+        return rect.width == buffer.width && rect.height == buffer.height
+    }
+
+    var canCrop: Bool { canApply && !cropCoversImage }
+
+    var cropText: String {
+        guard let rect = cropRect else { return "No image" }
+        return "\(rect.width) \u{00D7} \(rect.height) at \(rect.x), \(rect.y)"
+    }
+
+    func setCrop(_ rect: TileRect) {
+        cropX = rect.x
+        cropY = rect.y
+        cropWidth = rect.width
+        cropHeight = rect.height
+    }
+
+    func toggleCropMode() {
+        cropMode.toggle()
+    }
+
+    func clearCrop() {
+        cropX = 0
+        cropY = 0
+        cropWidth = 0
+        cropHeight = 0
+    }
+
+    func applyCrop() {
+        guard canCrop, let rect = cropRect else { return }
+        apply(.crop(rect))
+        clearCrop()
     }
 
     var blurFilter: ImageFilter {
@@ -139,8 +193,21 @@ final class AppModel: ObservableObject {
         return blurDirect ? .blurDirect(radius: radius) : .blur(radius: radius)
     }
 
+    var resizeTiledSize: (width: Int, height: Int) {
+        let side = Int(resizeTileSide.rounded())
+        return (grid.cols * side, grid.rows * side)
+    }
+
+    var resizeTiledText: String {
+        let size = resizeTiledSize
+        return "To \(size.width) \u{00D7} \(size.height) \u{00B7} \(gridText)"
+    }
+
     var resizeFilter: ImageFilter {
-        guard resizeDirect else { return .resize }
+        guard resizeDirect else {
+            let size = resizeTiledSize
+            return .resizeTiled(width: size.width, height: size.height)
+        }
         let range = AppModel.resizeRange
         return .resizeDirect(
             width: min(max(resizeWidth, range.lowerBound), range.upperBound),

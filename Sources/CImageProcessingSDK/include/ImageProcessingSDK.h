@@ -21,6 +21,8 @@ int ipsdk_process_blur(SDK_Image_t* image, int radius, int rows, int cols);
 
 int ipsdk_process_resize(SDK_Image_t* image, int rows, int cols);
 
+int ipsdk_process_resize_to(SDK_Image_t* image, int width, int height, int rows, int cols);
+
 int ipsdk_process_grayscale(SDK_Image_t* image, int rows, int cols);
 
 int ipsdk_process_sharpen(SDK_Image_t* image, double amount, double sigma, int threshold, int rows, int cols);
@@ -55,6 +57,8 @@ enum {
     IPSDK_FLIP_VERTICAL = 4
 };
 int ipsdk_transform_direct(const SDK_Image_t* src, SDK_Image_t* dst, int transform);
+
+int ipsdk_crop_direct(const SDK_Image_t* src, SDK_Image_t* dst, int x, int y, int width, int height);
 
 enum {
     IPSDK_TILE_STARTED = 0,
@@ -93,6 +97,8 @@ int ipsdk_process_blur_ex(SDK_Image_t* image, int radius, int rows, int cols,
                           const ipsdk_progress_t* progress);
 int ipsdk_process_resize_ex(SDK_Image_t* image, int rows, int cols,
                             const ipsdk_progress_t* progress);
+int ipsdk_process_resize_to_ex(SDK_Image_t* image, int width, int height, int rows, int cols,
+                               const ipsdk_progress_t* progress);
 int ipsdk_process_grayscale_ex(SDK_Image_t* image, int rows, int cols,
                                const ipsdk_progress_t* progress);
 int ipsdk_process_sharpen_ex(SDK_Image_t* image, double amount, double sigma, int threshold,

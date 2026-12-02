@@ -436,6 +436,11 @@ int ipobs_resize_direct(const SDK_Image_t* src, SDK_Image_t* dst, int new_w, int
     return runDirect(src, dst, report, [&] { return ipsdk_resize_direct(src, dst, new_w, new_h); });
 }
 
+int ipobs_crop_direct(const SDK_Image_t* src, SDK_Image_t* dst, int x, int y, int width, int height,
+                      ipobs_report_t* report) {
+    return runDirect(src, dst, report, [&] { return ipsdk_crop_direct(src, dst, x, y, width, height); });
+}
+
 int ipobs_transform_direct(const SDK_Image_t* src, SDK_Image_t* dst, int transform,
                            ipobs_report_t* report) {
     return runDirect(src, dst, report, [&] { return ipsdk_transform_direct(src, dst, transform); });
@@ -489,6 +494,14 @@ int ipobs_process_resize(SDK_Image_t* image, int rows, int cols,
                          ipobs_callback_t callback, void* context, ipobs_report_t* report) {
     return run(image, rows, cols, 300, 300, callback, context, report, [&](const ipsdk_progress_t* progress) {
         return ipsdk_process_resize_ex(image, rows, cols, progress);
+    });
+}
+
+int ipobs_process_resize_to(SDK_Image_t* image, int width, int height, int rows, int cols,
+                            ipobs_callback_t callback, void* context, ipobs_report_t* report) {
+    if (width <= 0 || height <= 0) return -1;
+    return run(image, rows, cols, width, height, callback, context, report, [&](const ipsdk_progress_t* progress) {
+        return ipsdk_process_resize_to_ex(image, width, height, rows, cols, progress);
     });
 }
 

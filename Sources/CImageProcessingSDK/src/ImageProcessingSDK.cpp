@@ -3,6 +3,7 @@
 #include "BlurOperation.h"
 #include "ResizeOperation.h"
 #include "TransformOperation.h"
+#include "CropOperation.h"
 #include <cstdlib>
 #include <memory>
 #include <algorithm>
@@ -83,6 +84,19 @@ int ipsdk_process_blur_ex(SDK_Image_t* image, int radius, int rows, int cols,
 
 int ipsdk_process_resize_ex(SDK_Image_t* image, int rows, int cols, const ipsdk_progress_t* progress) {
     return run_tiled(image, [&](ip::ImageProcessor& p) { return p.processResize(image, rows, cols, progress); });
+}
+
+int ipsdk_process_resize_to_ex(SDK_Image_t* image, int width, int height, int rows, int cols,
+                               const ipsdk_progress_t* progress) {
+    if (width <= 0 || height <= 0 || rows <= 0 || cols <= 0) return -1;
+    if (width < cols || height < rows) return -1;
+    return run_tiled(image, [&](ip::ImageProcessor& p) {
+        return p.processResizeTo(image, width, height, rows, cols, progress);
+    });
+}
+
+int ipsdk_process_resize_to(SDK_Image_t* image, int width, int height, int rows, int cols) {
+    return ipsdk_process_resize_to_ex(image, width, height, rows, cols, nullptr);
 }
 
 int ipsdk_process_grayscale_ex(SDK_Image_t* image, int rows, int cols, const ipsdk_progress_t* progress) {
@@ -201,6 +215,20 @@ int ipsdk_process_sobel(SDK_Image_t* image, int rows, int cols) {
 
 int ipsdk_process_tint(SDK_Image_t* image, int red, int green, int blue, double amount, int rows, int cols) {
     return ipsdk_process_tint_ex(image, red, green, blue, amount, rows, cols, nullptr);
+}
+
+int ipsdk_crop_direct(const SDK_Image_t* src, SDK_Image_t* dst, int x, int y, int width, int height) {
+    if (!src || !dst || !src->data || src->width <= 0 || src->height <= 0) return -1;
+    if (x < 0 || y < 0 || width <= 0 || height <= 0) return -1;
+    if (x > src->width - width || y > src->height - height) return -1;
+
+    try {
+        CropOperation op(x, y, width, height);
+        op.apply(src, dst);
+        return dst->data ? 0 : -1;
+    } catch (...) {
+        return -1;
+    }
 }
 
 int ipsdk_transform_direct(const SDK_Image_t* src, SDK_Image_t* dst, int transform) {

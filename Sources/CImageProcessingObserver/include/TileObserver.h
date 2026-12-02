@@ -80,6 +80,8 @@ int ipobs_process_blur(SDK_Image_t* image, int radius, int rows, int cols,
                        ipobs_callback_t callback, void* context, ipobs_report_t* report);
 int ipobs_process_resize(SDK_Image_t* image, int rows, int cols,
                          ipobs_callback_t callback, void* context, ipobs_report_t* report);
+int ipobs_process_resize_to(SDK_Image_t* image, int width, int height, int rows, int cols,
+                            ipobs_callback_t callback, void* context, ipobs_report_t* report);
 int ipobs_process_grayscale(SDK_Image_t* image, int rows, int cols,
                             ipobs_callback_t callback, void* context, ipobs_report_t* report);
 int ipobs_process_sharpen(SDK_Image_t* image, double amount, double sigma, int threshold,
@@ -106,6 +108,8 @@ int ipobs_resize_direct(const SDK_Image_t* src, SDK_Image_t* dst, int new_w, int
                         ipobs_report_t* report);
 int ipobs_transform_direct(const SDK_Image_t* src, SDK_Image_t* dst, int transform,
                            ipobs_report_t* report);
+int ipobs_crop_direct(const SDK_Image_t* src, SDK_Image_t* dst, int x, int y, int width, int height,
+                      ipobs_report_t* report);
 
 enum {
     IPOBS_OP_BLUR = 0,

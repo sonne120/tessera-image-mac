@@ -206,6 +206,14 @@ bool ImageProcessor::processResize(SDK_Image_t* image, int rows, int cols, const
         }, 300, 300, progress);
 }
 
+bool ImageProcessor::processResizeTo(SDK_Image_t* image, int width, int height, int rows, int cols,
+                                     const ipsdk_progress_t* progress) {
+    return executeParallelPipeline(image, rows, cols,
+        [](CompositeTask& task, ImageRegion& res, int w, int h) {
+            task.pipeline.push_back(std::make_shared<ResizeOperation>(w, h));
+        }, width, height, progress);
+}
+
 bool ImageProcessor::processGrayscale(SDK_Image_t* image, int rows, int cols, const ipsdk_progress_t* progress) {
     return processColorMatrix(image, ColorMatrixOperation::grayscale(), rows, cols, progress);
 }

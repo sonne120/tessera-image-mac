@@ -64,12 +64,14 @@ public enum ImageFilter: Hashable, Sendable {
     case composite
     case blurDirect(radius: Int)
     case resizeDirect(width: Int, height: Int)
+    case resizeTiled(width: Int, height: Int)
     case brightnessContrast(brightness: Int, contrast: Double)
     case invert
     case sepia
     case sobel
     case tint(red: Int, green: Int, blue: Int, amount: Double)
     case transform(ImageTransform)
+    case crop(TileRect)
 
     public static let brightnessRange = -255...255
     public static let contrastRange = 0.0...4.0
@@ -93,35 +95,37 @@ public enum ImageFilter: Hashable, Sendable {
         case .composite: return "Composite"
         case .blurDirect: return "Blur (direct)"
         case .resizeDirect: return "Resize (direct)"
+        case .resizeTiled: return "Resize"
         case .brightnessContrast: return "Brightness / Contrast"
         case .invert: return "Invert"
         case .sepia: return "Sepia"
         case .sobel: return "Sobel"
         case .tint: return "Color Tint"
         case let .transform(transform): return transform.title
+        case .crop: return "Crop"
         }
     }
 
     public var isDirect: Bool {
         switch self {
-        case .blurDirect, .resizeDirect, .transform: return true
-        case .blur, .resize, .grayscale, .sharpen, .composite,
+        case .blurDirect, .resizeDirect, .transform, .crop: return true
+        case .blur, .resize, .resizeTiled, .grayscale, .sharpen, .composite,
              .brightnessContrast, .invert, .sepia, .sobel, .tint: return false
         }
     }
 
     public var grid: TileGrid {
         switch self {
-        case .sharpen, .sobel, .tint, .blurDirect, .resizeDirect, .transform: return .wholeImage
-        case .blur, .resize, .grayscale, .composite, .brightnessContrast, .invert, .sepia: return .standard
+        case .sharpen, .sobel, .tint, .blurDirect, .resizeDirect, .transform, .crop: return .wholeImage
+        case .blur, .resize, .resizeTiled, .grayscale, .composite, .brightnessContrast, .invert, .sepia: return .standard
         }
     }
 
     var resizesTiles: Bool {
         switch self {
-        case .resize, .composite: return true
+        case .resize, .resizeTiled, .composite: return true
         case .blur, .grayscale, .sharpen, .blurDirect, .resizeDirect,
-             .brightnessContrast, .invert, .sepia, .sobel, .tint, .transform: return false
+             .brightnessContrast, .invert, .sepia, .sobel, .tint, .transform, .crop: return false
         }
     }
 }

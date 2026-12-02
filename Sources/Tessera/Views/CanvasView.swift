@@ -191,10 +191,160 @@ struct ImageStage: View {
                     TileOverlay(map: tiles, pixelWidth: image.width, pixelHeight: image.height)
                 }
             }
+            .overlay {
+                CropOverlay(pixelWidth: image.width, pixelHeight: image.height)
+            }
             .clipShape(shape)
             .overlay(shape.strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
             .shadow(color: Color.black.opacity(0.55), radius: 30, x: 0, y: 16)
             .stageFrame(pixelSize: pixelSize, zoom: zoom)
+    }
+}
+
+struct CropOverlay: View {
+    @EnvironmentObject private var model: AppModel
+    let pixelWidth: Int
+    let pixelHeight: Int
+
+    private enum DragKind {
+        case draw
+        case move
+        case resize(left: Bool, right: Bool, top: Bool, bottom: Bool)
+    }
+
+    @State private var drag: (kind: DragKind, start: TileRect)?
+
+    private static let grip: CGFloat = 9
+
+    private var isActive: Bool {
+        guard model.cropMode, !model.isBusy, !model.showOriginal, model.compareImage == nil,
+              let buffer = model.currentStep?.buffer
+        else { return false }
+        return buffer.width == pixelWidth && buffer.height == pixelHeight
+    }
+
+    var body: some View {
+        if isActive, let rect = model.cropRect {
+            GeometryReader { proxy in
+                let size = proxy.size
+                let frame = viewFrame(of: rect, in: size)
+                let selected = !model.cropCoversImage
+
+                ZStack(alignment: .topLeading) {
+                    if selected {
+                        Path { path in
+                            path.addRect(CGRect(origin: .zero, size: size))
+                            path.addRect(frame)
+                        }
+                        .fill(Color.black.opacity(0.55), style: FillStyle(eoFill: true))
+
+                        Rectangle()
+                            .strokeBorder(Theme.crop, lineWidth: 1.5)
+                            .frame(width: max(frame.width, 1), height: max(frame.height, 1))
+                            .offset(x: frame.minX, y: frame.minY)
+
+                        ForEach(Array(handles(of: frame).enumerated()), id: \.offset) { _, point in
+                            Rectangle()
+                                .fill(Color.white)
+                                .overlay(Rectangle().strokeBorder(Theme.crop, lineWidth: 1))
+                                .frame(width: 8, height: 8)
+                                .offset(x: point.x - 4, y: point.y - 4)
+                        }
+
+                        CanvasBadge(text: "\(rect.width) \u{00D7} \(rect.height)", tint: Theme.crop)
+                            .offset(x: frame.minX + 8, y: frame.minY + 8)
+                    }
+                }
+                .frame(width: size.width, height: size.height, alignment: .topLeading)
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) { model.clearCrop() }
+                .gesture(
+                    DragGesture(minimumDistance: 2)
+                        .onChanged { value in
+                            if drag == nil {
+                                drag = (kind(at: value.startLocation, frame: frame, selected: selected), rect)
+                            }
+                            guard let drag else { return }
+                            model.setCrop(updated(drag.kind, from: drag.start, value: value, in: size))
+                        }
+                        .onEnded { _ in drag = nil }
+                )
+            }
+        }
+    }
+
+    private func viewFrame(of rect: TileRect, in size: CGSize) -> CGRect {
+        let sx = size.width / CGFloat(pixelWidth)
+        let sy = size.height / CGFloat(pixelHeight)
+        return CGRect(
+            x: CGFloat(rect.x) * sx,
+            y: CGFloat(rect.y) * sy,
+            width: CGFloat(rect.width) * sx,
+            height: CGFloat(rect.height) * sy
+        )
+    }
+
+    private func handles(of frame: CGRect) -> [CGPoint] {
+        [
+            CGPoint(x: frame.minX, y: frame.minY), CGPoint(x: frame.midX, y: frame.minY),
+            CGPoint(x: frame.maxX, y: frame.minY), CGPoint(x: frame.maxX, y: frame.midY),
+            CGPoint(x: frame.maxX, y: frame.maxY), CGPoint(x: frame.midX, y: frame.maxY),
+            CGPoint(x: frame.minX, y: frame.maxY), CGPoint(x: frame.minX, y: frame.midY),
+        ]
+    }
+
+    private func kind(at point: CGPoint, frame: CGRect, selected: Bool) -> DragKind {
+        guard selected else { return .draw }
+        let grip = CropOverlay.grip
+        guard frame.insetBy(dx: -grip, dy: -grip).contains(point) else { return .draw }
+
+        let left = abs(point.x - frame.minX) <= grip
+        let right = !left && abs(point.x - frame.maxX) <= grip
+        let top = abs(point.y - frame.minY) <= grip
+        let bottom = !top && abs(point.y - frame.maxY) <= grip
+        if left || right || top || bottom {
+            return .resize(left: left, right: right, top: top, bottom: bottom)
+        }
+        return .move
+    }
+
+    private func updated(_ kind: DragKind, from start: TileRect, value: DragGesture.Value, in size: CGSize) -> TileRect {
+        func pixels(_ length: CGFloat, _ extent: CGFloat, _ count: Int) -> Int {
+            guard extent > 0 else { return 0 }
+            return Int((length / extent * CGFloat(count)).rounded())
+        }
+        let dx = pixels(value.translation.width, size.width, pixelWidth)
+        let dy = pixels(value.translation.height, size.height, pixelHeight)
+
+        switch kind {
+        case .draw:
+            func position(_ value: CGFloat, _ extent: CGFloat, _ count: Int) -> Int {
+                min(max(pixels(value, extent, count), 0), count)
+            }
+            let x0 = position(min(value.startLocation.x, value.location.x), size.width, pixelWidth)
+            let x1 = position(max(value.startLocation.x, value.location.x), size.width, pixelWidth)
+            let y0 = position(min(value.startLocation.y, value.location.y), size.height, pixelHeight)
+            let y1 = position(max(value.startLocation.y, value.location.y), size.height, pixelHeight)
+            let x = min(x0, pixelWidth - 1)
+            let y = min(y0, pixelHeight - 1)
+            return TileRect(x: x, y: y, width: max(x1 - x, 1), height: max(y1 - y, 1))
+
+        case .move:
+            let x = min(max(start.x + dx, 0), pixelWidth - start.width)
+            let y = min(max(start.y + dy, 0), pixelHeight - start.height)
+            return TileRect(x: x, y: y, width: start.width, height: start.height)
+
+        case let .resize(left, right, top, bottom):
+            var x0 = start.x
+            var x1 = start.x + start.width
+            var y0 = start.y
+            var y1 = start.y + start.height
+            if left { x0 = min(max(x0 + dx, 0), x1 - 1) }
+            if right { x1 = max(min(x1 + dx, pixelWidth), x0 + 1) }
+            if top { y0 = min(max(y0 + dy, 0), y1 - 1) }
+            if bottom { y1 = max(min(y1 + dy, pixelHeight), y0 + 1) }
+            return TileRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
+        }
     }
 }
 
