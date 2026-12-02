@@ -2,7 +2,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "image-processing-sdk-mac",
+    name: "tessera-image-mac",
     platforms: [.macOS(.v14)],
     products: [
         .library(name: "ImageProcessingKit", targets: ["ImageProcessingKit"]),

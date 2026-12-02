@@ -32,30 +32,30 @@ jobs:
       - name: Run unit tests
         run: ./build.sh --test
 
-      - name: Build Tessera.app
+      - name: Build tessera-image-mac.app
         run: ./build.sh
 
       - name: Create DMG
         run: |
           STAGE="$RUNNER_TEMP/dmg"
           mkdir -p "$STAGE"
-          cp -R dist/Tessera.app "$STAGE/"
+          cp -R dist/tessera-image-mac.app "$STAGE/"
           ln -s /Applications "$STAGE/Applications"
           hdiutil create \
-            -volname "Tessera" \
+            -volname "tessera-image-mac" \
             -srcfolder "$STAGE" \
             -fs HFS+ \
             -format UDZO \
             -ov \
-            dist/Tessera.dmg
-          hdiutil verify dist/Tessera.dmg
-          shasum -a 256 dist/Tessera.dmg
+            dist/tessera-image-mac.dmg
+          hdiutil verify dist/tessera-image-mac.dmg
+          shasum -a 256 dist/tessera-image-mac.dmg
 
       - name: Upload DMG
         uses: actions/upload-artifact@v4
         with:
-          name: Tessera-${{ github.ref_name }}-${{ github.sha }}
-          path: dist/Tessera.dmg
+          name: tessera-image-mac-${{ github.ref_name }}-${{ github.sha }}
+          path: dist/tessera-image-mac.dmg
           if-no-files-found: error
 
       - name: Publish GitHub release
@@ -64,11 +64,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          cp dist/Tessera.dmg "dist/Tessera-$TAG.dmg"
+          cp dist/tessera-image-mac.dmg "dist/tessera-image-mac-$TAG.dmg"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "dist/Tessera-$TAG.dmg" --clobber
+            gh release upload "$TAG" "dist/tessera-image-mac-$TAG.dmg" --clobber
           else
-            gh release create "$TAG" "dist/Tessera-$TAG.dmg" \
-              --title "Tessera $TAG" \
+            gh release create "$TAG" "dist/tessera-image-mac-$TAG.dmg" \
+              --title "tessera-image-mac $TAG" \
               --generate-notes
           fi
