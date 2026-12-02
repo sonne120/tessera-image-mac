@@ -1,199 +1,249 @@
-# image-processing-sdk-mac
+[![Build](https://github.com/sonne120/tessera-image-mac/actions/workflows/build-dmg.yml/badge.svg)](https://github.com/sonne120/tessera-image-mac/actions/workflows/build-dmg.yml)
+[![Release](https://img.shields.io/github/v/release/sonne120/tessera-image-mac?include_prereleases&label=release)](https://github.com/sonne120/tessera-image-mac/releases)
+![Platform](https://img.shields.io/badge/platform-macOS%2014%2B-lightgrey?logo=apple)
+![Swift](https://img.shields.io/badge/Swift-5.9-F05138?logo=swift&logoColor=white)
+![C++](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white)
 
-Tessera is a native macOS SwiftUI client for
-[ImageProcessingSDK](https://github.com/sonne120/ImageProcessingSDK). It does
-what the Qt `ClientApp` does (blur, resize, grayscale, sharpen, composite) by
-calling the same C++ code with the same arguments, behind a SwiftUI interface.
+# tessera-image-mac
 
-![Tessera processing an image across 12 workers in a tabbed window](img/img_1.png)
+> Native macOS image editor that shows its own thread pool at work: a SwiftUI
+> front end over a C++20 tiled, lock-free processing engine.
 
-## How it works
+tessera-image-mac cuts an image into a grid of tiles, hands the tiles to a pool of worker
+threads through per-worker lock-free SPSC queues, and draws every tile on the
+canvas as it is queued, picked up and finished. Timings are measured on the
+worker threads, not simulated, and a built-in benchmark finds the fastest grid
+for the current image.
 
-Tessera splits the work between a **native C++ engine** and a **Swift / SwiftUI macOS layer**:
+![Blur on a 5616 × 3744 image, 4 × 8 tiles, each tile lit in its worker's colour](img/img_2.png)
 
-- **Native C++ side (`CImageProcessingSDK` & `CImageProcessingObserver`)**
-  - `CImageProcessingSDK` receives an 8-bit RGBA `SDK_Image_t`, splits it into a `rows × cols` grid of `ImageRegion` tiles (`splitIntoRegions`), and dispatches `CompositeTask`s round-robin into per-worker lock-free `SpscRingBuffer` queues.
-  - Worker threads run the operation pipeline per tile (`Blur`, `Resize`, `Sharpen`, `ColorMatrix` for grayscale/invert/sepia/brightness-contrast, `Sobel`), or run whole-image direct calls (`ipsdk_blur_direct`, `ipsdk_resize_direct`, `ipsdk_transform_direct`), then reassemble the finished tiles (`reassembleImage`). Idle workers block in `std::atomic::wait` instead of spinning.
-  - `ipsdk_process_*_ex` adds per-tile `IPSDK_TILE_STARTED` / `IPSDK_TILE_FINISHED` callbacks and an atomic cancel flag (`ipsdk_cancel_t`). `CImageProcessingObserver` sits on top of those calls to record nanosecond timestamps and thread IDs, expose the SDK's tile split (`ipobs_plan`), and run multi-grid benchmarks (`ipobs_benchmark`).
+## Highlights
 
-- **Swift side (`ImageProcessingKit` & `Tessera`)**
-  - `ImageProcessingKit` is a Foundation-only Swift wrapper over the C APIs. It copies `PixelBuffer` bytes into `malloc`-backed `SDK_Image_t` structs on a serial queue (matching the SDK's single-producer queues), streams `TileEvent` updates back to Swift, and forwards `Task` cancellation to the C layer.
-  - `Tessera` is the SwiftUI macOS app. `ImageCodec` decodes images concurrently via `ImageIO` and `Accelerate` (`vImage`) into straight 8-bit RGBA and applies EXIF orientation. `AppModel` (`@MainActor`) manages multiple `DocumentTab`s in one window—each with its own `HistoryStep` stack, zoom, and before/after compare state—and drives live/replayed `TilePlayback` on `CanvasView`.
+- **Tiled parallel engine in C++20**: `rows × cols` tiles, one SPSC ring buffer
+  per worker, round-robin dispatch, idle workers parked in `std::atomic::wait`.
+- **Progress and cooperative cancel** across a plain C ABI: a per-tile callback
+  and one atomic flag, forwarded from Swift `Task` cancellation.
+- **Measured, not simulated**: start, end and thread id of every tile are taken
+  on the worker thread and replayed on the canvas.
+- **Benchmark over nine grids** from 1 × 1 to 16 × 16, with speedup against a
+  single tile and the average number of busy workers.
+- **15 operations**: blur, resize, sharpen, composite, Sobel, crop, rotate /
+  flip, and colour filters (grayscale, invert, sepia, tint, brightness /
+  contrast) expressed as one 3 × 4 colour matrix.
+- **No third-party dependencies**: SwiftPM compiles the C++ sources; only
+  system frameworks (`ImageIO`, `Accelerate`) are used.
+- **62 tests**, including golden hashes that pin the output byte for byte.
+
+## Architecture
+
+```
+┌──────────────────────────────────────────────────────────────────────┐
+│ Tessera  ·  SwiftUI app, @MainActor AppModel                         │
+│ tabs · history / undo · canvas · inspector · benchmark sheet         │
+└──────────────────────────────────────────────────────────────────────┘
+             │ async calls                        ▲ TileEvent stream
+             ▼                                    │ TilePlan · TileRun · TileSummary
+┌──────────────────────────────────────────────────────────────────────┐
+│ ImageProcessingKit  ·  Foundation-only Swift wrapper                 │
+│ PixelBuffer ─▶ SDK_Image_t on a serial queue (the single producer)   │
+│ Task cancellation ─▶ ipsdk_cancel_request                            │
+└──────────────────────────────────────────────────────────────────────┘
+             │ C ABI                              ▲
+             ▼                                    │
+┌──────────────────────────────────────────────────────────────────────┐
+│ CImageProcessingObserver  ·  C++                                     │
+│ ipobs_plan        tile rectangles from the engine's own split        │
+│ tile callback     nanosecond timestamps + thread id per tile         │
+│ ipobs_benchmark   grids × repeats, best time, speedup                │
+└──────────────────────────────────────────────────────────────────────┘
+             │ ipsdk_process_*_ex(image, …, progress)
+             ▼
+┌──────────────────────────────────────────────────────────────────────┐
+│ CImageProcessingSDK  ·  C++20 engine                                 │
+│                                                                      │
+│  splitIntoRegions(rows, cols)                                        │
+│             │ CompositeTask per tile, round-robin                    │
+│             ▼                                                        │
+│  ┌───────────┐ ┌───────────┐ ┌───────────┐       ┌───────────┐       │
+│  │ SPSC ring │ │ SPSC ring │ │ SPSC ring │  ...  │ SPSC ring │       │
+│  └───────────┘ └───────────┘ └───────────┘       └───────────┘       │
+│        │             │             │                   │             │
+│        ▼             ▼             ▼                   ▼             │
+│  ┌───────────┐ ┌───────────┐ ┌───────────┐       ┌───────────┐       │
+│  │ Worker 0  │ │ Worker 1  │ │ Worker 2  │  ...  │ Worker N  │       │
+│  │ op chain  │ │ op chain  │ │ op chain  │       │ op chain  │       │
+│  └───────────┘ └───────────┘ └───────────┘       └───────────┘       │
+│        │             │             │                   │             │
+│        └─────────────┴──────┬──────┴───────────────────┘             │
+│                             ▼                                        │
+│  reassembleImage()  ·  skipped when the call was cancelled           │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+Four SwiftPM targets, one direction of dependencies:
+
+| Target                     | Language | Role                                                        |
+|----------------------------|----------|-------------------------------------------------------------|
+| `CImageProcessingSDK`      | C++20    | The engine: tile split, worker pool, operations, C API      |
+| `CImageProcessingObserver` | C++20    | Timing, tile plan and benchmark on top of the C API         |
+| `ImageProcessingKit`       | Swift    | Typed wrapper: `PixelBuffer`, `ImageFilter`, async calls    |
+| `Tessera`                  | SwiftUI  | The app: documents, canvas, inspector, history, benchmark   |
+
+## Design decisions
+
+- **One SPSC queue per worker instead of one shared MPMC queue.** There is
+  exactly one producer (the dispatching thread), so each queue has a single
+  writer and a single reader and needs no CAS loop. The Swift wrapper keeps
+  that invariant by submitting from a serial queue.
+- **Workers sleep.** A worker that finds its queue empty spins briefly, then
+  blocks in `std::atomic::wait` until the next push. An idle app uses no CPU.
+- **A C ABI as the only boundary.** Swift never sees C++ types. Progress is a
+  function pointer plus context; cancel is an opaque handle around an atomic
+  flag that any thread may set.
+- **Colour filters are one operation.** `ColorMatrixOperation` multiplies each
+  pixel's `[R, G, B, 1]` by a 3 × 4 matrix. Grayscale, invert, sepia, tint and
+  brightness / contrast are matrices, and `ipsdk_color_matrix_multiply` folds
+  two filters into one pass.
+- **Everything shown about tiles is computed in C++.** Rectangles come from the
+  engine's own `splitIntoRegions`; durations are subtracted on the worker
+  thread. Swift only scales rectangles to the view and formats numbers.
+
+### Limitations
+
+- Dispatch is round-robin with no work stealing, so a grid with uneven tile
+  cost leaves some workers idle while others still have work queued.
+- Tiled blur and tiled Sobel treat each tile on its own, which changes pixels
+  along tile borders. The direct calls process the whole image and have no
+  seams.
+- Direct calls (`*_direct`) and a one-tile sharpen cannot be cancelled
+  part-way.
+- Pixels are copied once on the way into the engine (`PixelBuffer` to a
+  `malloc`-backed `SDK_Image_t`).
+
+## Performance
+
+Blur, radius 20, 5616 × 3744 px, best of five runs:
+
+| Grid    | Tiles | Time, ms | Speedup vs 1 × 1 | Workers busy (avg) |
+|---------|------:|---------:|-----------------:|-------------------:|
+| 1 × 1   |     1 |          |             1.0× |                    |
+| 2 × 2   |     4 |          |                  |                    |
+| 4 × 8   |    32 |          |                  |                    |
+| 8 × 8   |    64 |          |                  |                    |
+| 16 × 16 |   256 |          |                  |                    |
+| direct  |     — |          |                  |                    |
+
+The same table is produced inside the app for any image and operation.
 
 ## Build and run
 
 Requires macOS 14 and Xcode 15 or newer (or the matching command line tools).
-There are no other dependencies: the SDK sources are compiled by SwiftPM, and
-Qt is not needed.
 
 ```bash
-./build.sh --run      # builds dist/Tessera.app and opens it
+./build.sh --run      # builds dist/tessera-image-mac.app and opens it
 ./build.sh --test     # unit tests
 swift run Tessera     # run without making a bundle
 open Package.swift    # or work on it in Xcode
 ```
 
-## What maps to what
+A ready DMG is attached to every
+[release](https://github.com/sonne120/tessera-image-mac/releases). The bundle
+is ad-hoc signed, so the first launch needs right-click → Open.
 
-Every function of the SDK's C API is reachable from the app. The rows follow the order of the
-filter cards in the inspector.
+## Using the app
 
-| Tessera                  | Qt client button             | SDK call                                                     |
-|--------------------------|------------------------------|--------------------------------------------------------------|
-| Color Tint               | none (new in this copy)      | `ipsdk_process_tint(img, red, green, blue, amount, 1, 1)`, or the grid with "Use the tile grid" |
-| Crop                     | none (new in this copy)      | `ipsdk_crop_direct(src, dst, x, y, width, height)`           |
-| Blur, Tiled              | Apply Blur (r=20)            | `ipsdk_process_blur(img, radius, rows, cols)`                |
-| Blur, Direct             | none                         | `ipsdk_blur_direct(src, dst, radius)`                        |
-| Resize, Tiled · N tiles  | Apply Resize (300x300)       | `ipsdk_process_resize_to(img, cols * tile, rows * tile, rows, cols)`; the Qt client's fixed 300 × 300 is `ipsdk_process_resize` |
-| Resize, Custom size      | none                         | `ipsdk_resize_direct(src, dst, width, height)`               |
-| Grayscale                | Apply Grayscale              | `ipsdk_process_grayscale(img, rows, cols)`                   |
-| Sharpen                  | Apply Sharpen                | `ipsdk_process_sharpen(img, amount, radius, threshold, 1, 1)`|
-| Sharpen, "Use the tile grid" | none                     | `ipsdk_process_sharpen(img, amount, radius, threshold, rows, cols)` |
-| Composite                | Apply Composite: Blur→Resize | `ipsdk_process_composite(img, rows, cols)`                   |
-| Brightness / Contrast    | none (new in this copy)      | `ipsdk_process_brightness_contrast(img, brightness, contrast, rows, cols)` |
-| Invert                   | none (new in this copy)      | `ipsdk_process_invert(img, rows, cols)`                      |
-| Sepia                    | none (new in this copy)      | `ipsdk_process_sepia(img, rows, cols)`                       |
-| Sobel                    | none (new in this copy)      | `ipsdk_process_sobel(img, 1, 1)`, or the grid with "Use the tile grid" |
-| Rotate / Flip            | none (new in this copy)      | `ipsdk_transform_direct(src, dst, transform)`                |
+![Colour tint on a 7 × 7 grid, replayed tile by tile](img/img_3.png)
 
-Defaults are the Qt client's: a 4 × 8 grid, blur radius 20, sharpen
-2.2 / 6.0 / 12 on the whole image. As in the Qt client, every filter is applied
-to the current result, and pixels go to the SDK as 8-bit RGBA with straight
-alpha (`QImage::Format_RGBA8888`).
+While a filter runs, each tile is dimmed while it waits in a worker's queue,
+lit in the worker's colour while it is processed, and replaced by its finished
+pixels when it is done. Calls that finish in a few milliseconds are replayed
+afterwards from the recorded timestamps, slowed down; the caption says by how
+much. Calls longer than 0.6 s are shown live.
 
-Added on top of the Qt client:
+| Action                                   | Shortcut          |
+|------------------------------------------|-------------------|
+| Cancel the running filter                | Esc or ⌘.         |
+| Replay the current step                  | ⌘R                |
+| Tile map: worker and time per tile       | ⌘G                |
+| Worker animation on / off                | ⌥⌘G               |
+| Benchmark over tile grids                | ⇧⌘K               |
+| Before / after curtain                   | ⇧⌘B               |
+| Show the original                        | ⌘B                |
+| Select crop area / crop to selection     | ⌘K / ⌘↩           |
+| Zoom in / out, fit, actual pixels        | ⌘+ / ⌘−, ⌘0, ⌥⌘0  |
+| History strip                            | ⌘Y                |
+| Close tab, previous / next tab           | ⌘W, ⇧⌘[ / ⇧⌘]     |
 
-- the tile grid is adjustable (1 to 16 rows and columns), which the C API
-  allows and the Qt client fixes at 4 × 8
-- the two direct calls: a blur without tile seams and a resize to any size
-- five more filters, added to the SDK copy: brightness / contrast, invert,
-  sepia, Sobel edges, and rotate / flip
-- multiple open images in tabs within one window (multi-file Open, drag and
-  drop, `⌘W`, `⇧⌘[` / `⇧⌘]`)
-- the tiles at work, drawn progressively, with cancel; see below
-- a benchmark over tile grids
-- idle workers sleep instead of keeping every core busy
-- a before/after curtain, zoom, and "Original" to compare with the source
-- drag and drop, export to PNG / JPEG / TIFF
-- undo, redo and a clickable history strip under the image with the time
-  each SDK call took; it can be hidden (⌘Y)
-- a blur radius slider
-- EXIF orientation is applied on load
+Also: several images in tabs, drag and drop, undo / redo with the time each
+call took, EXIF orientation on load, export to PNG, JPEG and TIFF.
 
-## Looking at the image
+## C API
 
-- **Zoom**: ⌘+ and ⌘−, pinch, or the toolbar. ⌘0 fits the image to the window,
-  ⌥⌘0 shows one point per pixel. Zoomed in, scroll to pan. From 300 % up the
-  pixels are drawn unsmoothed.
-- **Compare** (⇧⌘B): a curtain over the image, the original to its left and
-  the current step to its right. Drag anywhere on the image to move it.
-- **Original** (⌘B) swaps the whole image for the original.
+Every tiled call has a plain form and an `_ex` form that takes progress and
+cancel:
 
-## Watching the tiles
+```c
+SDK_Image_t img = /* 8-bit RGBA, straight alpha */;
 
-While a filter runs, the canvas shows what the SDK's worker pool is doing with
-each tile: dimmed while the tile waits in a worker's queue, lit in the worker's
-colour while it is processed, replaced by its own finished pixels when it is
-done. The result builds up tile by tile; it does not wait for the SDK to put
-the image back together. The row of squares under the image has one square per
-worker, lit while that worker has a tile in hand.
+ipsdk_cancel_t* cancel = ipsdk_cancel_create();
+ipsdk_progress_t progress = { on_tile, context, cancel };
 
-**Cancel** (Esc, ⌘. or the button under the image) stops a running filter.
-Tiles that have not started are skipped, a tile in progress stops before its
-next operation, and the SDK returns without reassembling, leaving the image
-exactly as it was. Direct calls and a one-tile sharpen cannot be stopped
-part-way.
+int rc = ipsdk_process_blur_ex(&img, /*radius*/ 20, /*rows*/ 4, /*cols*/ 8, &progress);
+if (rc == IPSDK_CANCELLED) { /* image is left exactly as it was */ }
 
-Most calls take a few milliseconds, too quick to see. Those are replayed
-straight afterwards from the recorded start and end time of every tile,
-stretched to about a second and a half; the caption says how much slower than
-real time that is. Click the canvas to skip. Calls longer than 0.6 s are shown
-live only.
+ipsdk_cancel_destroy(cancel);
+```
 
-- "Workers" in the toolbar (⌥⌘G) turns the animation off and on.
-- "Replay" (⌘R) plays the current step again.
-- "Tiles" (⌘G) shows the finished step as a map: every tile in the colour of
-  the worker that ran it, with the time it took. On the original image it
-  previews the grid set in the inspector and the worker each tile will go to,
-  and follows the Rows and Columns sliders.
+`on_tile` is called on the worker thread with `IPSDK_TILE_STARTED` and then
+`IPSDK_TILE_FINISHED`, the second time with the tile's finished pixels.
 
-**Benchmark** (⇧⌘K) runs one operation on the current image over nine grids
-from 1 × 1 to 16 × 16, plus the direct call where the SDK has one, five times
-each, and lists the best time, the speedup against one tile, and how many
-workers were busy on average. "Use" sets the inspector's grid to the quickest.
-The image is not changed.
+| Group          | Calls                                                                                       |
+|----------------|---------------------------------------------------------------------------------------------|
+| Tiled          | `ipsdk_process_blur`, `_resize`, `_resize_to`, `_sharpen`, `_composite`, `_sobel`           |
+| Colour, tiled  | `ipsdk_process_grayscale`, `_invert`, `_sepia`, `_tint`, `_brightness_contrast`, `_color_matrix` |
+| Whole image    | `ipsdk_blur_direct`, `ipsdk_resize_direct`, `ipsdk_transform_direct`, `ipsdk_crop_direct`   |
+| Matrices       | `ipsdk_color_matrix_*`, `ipsdk_color_matrix_multiply`                                        |
+| Control        | `ipsdk_cancel_*`, `ipsdk_worker_count`                                                       |
 
-Progress and cancellation are part of the SDK copy in this repository (they
-are not upstream; see "Changes to the SDK" below). The `ipsdk_process_*_ex`
-calls take an `ipsdk_progress_t` with two things in it:
+The full list is in
+[`ImageProcessingSDK.h`](Sources/CImageProcessingSDK/include/ImageProcessingSDK.h).
 
-- a tile callback, called on the worker thread when a tile starts and when it
-  finishes, the second time with the tile's finished pixels;
-- a cancel flag, an atomic bool behind `ipsdk_cancel_t`, that any thread may
-  set. Tiles that have not started are skipped, a tile in progress stops
-  before its next operation, and the call returns `IPSDK_CANCELLED` with the
-  image left as it was.
+## Tests
 
-The timings are measured, not simulated. `CImageProcessingObserver` sits on
-top of those calls and adds what the SDK does not report: it takes the time
-and the thread id in the tile callback and builds the per-tile records and the
-summary. The app makes its tiled calls through this bridge. The tests check
-that it gives the same bytes as `ipsdk_process_*`.
+```bash
+./build.sh --test
+```
 
-Everything the app shows about tiles is worked out in that C++ bridge, not in
-Swift:
+- **Golden hashes**: blur, resize, grayscale, sharpen and composite must give
+  the same bytes as the reference output, on repeated calls and through the
+  observed (`_ex`) path.
+- **Colour matrix**: named filters equal their matrices; two multiplied
+  matrices equal two passes; per-pixel filters do not depend on the grid.
+- **New operations**: Sobel, rotate / flip, crop, tiled resize, parameter
+  validation.
+- **Progress**: the trace describes every tile, and the tile plan follows the
+  engine's split.
 
-- **Where the tiles are.** `ipobs_plan` calls the SDK's own
-  `ImageProcessor::splitIntoRegions` (on a probe image with no pixel data) and
-  returns each tile's rectangle in the source and in the output image. During
-  a call the rectangles are the ones the SDK actually used.
-- **Which worker gets a tile**, and how many workers get one at all (the
-  "workers busy" line in the Tiles card).
-- **How long each tile took**: start, end and duration are taken and
-  subtracted on the worker thread.
-- **The totals**: tiles finished, summed work, the span from first start to
-  last end, and the average number of busy workers the benchmark lists.
+CI runs the tests and builds the app on every push and pull request, and
+publishes a DMG for `v*` tags.
 
-- **How long a call took.** An observed call is timed inside the bridge, from
-  before the split to after the reassembly.
-- **The benchmark.** `ipobs_benchmark` runs the whole table: it copies the
-  image for every run, repeats each grid, keeps the best time, and works out
-  the speedup against 1 × 1, each row's share of the slowest time (the bar
-  length) and which grid is the fastest. It reports after every run and can be
-  stopped between runs.
+## Relation to ImageProcessingSDK
 
-Swift receives these as `TilePlan`, `TileRun`, `TileSummary` and
-`BenchmarkEntry`, scales the rectangles to the view and formats the numbers.
-
-## Changes to the SDK
-
-The previous (original) SDK is
+The engine started as
 [sonne120/ImageProcessingSDK](https://github.com/sonne120/ImageProcessingSDK),
+a C++ library with a Qt client. The copy in `Sources/CImageProcessingSDK`
+differs in three ways:
 
-The copy under `Sources/CImageProcessingSDK` improves on that version in
-three ways:
+- workers block in `std::atomic::wait` when idle (upstream spins on `yield()`);
+- progress callbacks, cancel and `ipsdk_worker_count` are new;
+- the colour matrix, Sobel, crop and rotate / flip operations are new.
 
-- **Sleeping workers.** Upstream, a worker that finds its queue empty calls
-  `yield()` and looks again, which keeps every core at 100 %. Here it spins
-  briefly and then blocks in `std::atomic::wait` until the next push. This
-  needs C++20.
-- **More operations.** `ColorMatrixOperation` multiplies every pixel's
-  `[R, G, B, 1]` by a 3 x 4 matrix and runs on every tile
-  (`ipsdk_process_color_matrix`). Grayscale, invert, sepia and brightness /
-  contrast are matrices for it (`ipsdk_color_matrix_*`), and `ipsdk_color_matrix_multiply`
-  combines two of them into one pass. `SobelOperation` is tiled as well
-  (`ipsdk_process_sobel`). `TransformOperation` rotates by quarter turns and
-  flips; it moves pixels across the whole image, so it is one direct call,
-  `ipsdk_transform_direct`. `CropOperation` cuts a rectangle out of the
-  image, also as a direct call, `ipsdk_crop_direct`. The tiled calls each
-  have an `_ex` variant.
-  Upstream's `GrayscaleOperation` is removed; the grayscale matrix gives the
-  same bytes, which the golden-hash test checks.
-- **Progress and cancel.** `ipsdk_process_*_ex`, `ipsdk_progress_t`,
-  `ipsdk_cancel_*` and `ipsdk_worker_count`, described above. The original
-  `ipsdk_process_*` calls are unchanged in behaviour and output.
+The original `ipsdk_process_*` calls keep their behaviour and output, which the
+golden tests check. The app's defaults match the Qt client: a 4 × 8 grid, blur
+radius 20, sharpen 2.2 / 6.0 / 12.
 
 ## License
 
-The source code is published in this repository for reference and review only. No permission is granted to copy, modify, redistribute, or sell  image-processing-sdk-mac or any part of it, in source or binary form, without the written consent of the author.
-
+The source code is published for reference and review only. No permission is
+granted to copy, modify, redistribute or sell tessera-image-mac or any part of it, in
+source or binary form, without the written consent of the author.

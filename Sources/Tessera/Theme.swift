@@ -2,7 +2,7 @@ import ImageProcessingKit
 import SwiftUI
 
 enum Theme {
-    static let appName = "Tessera"
+    static let appName = "tessera-image-mac"
 
     static let accent = Color(red: 0.45, green: 0.58, blue: 1.00)
 

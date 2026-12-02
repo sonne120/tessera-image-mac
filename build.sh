@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds Tessera with SwiftPM and wraps the binary into dist/Tessera.app.
+# Builds the app with SwiftPM and wraps the binary into dist/tessera-image-mac.app.
 #
 #   ./build.sh          build the app bundle
 #   ./build.sh --run    build it and launch it
@@ -7,8 +7,9 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-APP_NAME="Tessera"
-BUNDLE_ID="com.sonne120.tessera"
+PRODUCT="Tessera"
+APP_NAME="tessera-image-mac"
+BUNDLE_ID="com.sonne120.tessera-image-mac"
 VERSION="0.1.0"
 
 if [[ "${1:-}" == "--test" ]]; then
@@ -16,12 +17,12 @@ if [[ "${1:-}" == "--test" ]]; then
     exit 0
 fi
 
-swift build -c release --product "$APP_NAME"
+swift build -c release --product "$PRODUCT"
 BIN_DIR="$(swift build -c release --show-bin-path)"
 
 APP="dist/$APP_NAME.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp -f "$BIN_DIR/$APP_NAME" "$APP/Contents/MacOS/$APP_NAME"
+cp -f "$BIN_DIR/$PRODUCT" "$APP/Contents/MacOS/$APP_NAME"
 cp -f Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
