@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -57,3 +57,18 @@ jobs:
           name: Tessera-${{ github.ref_name }}-${{ github.sha }}
           path: dist/Tessera.dmg
           if-no-files-found: error
+
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cp dist/Tessera.dmg "dist/Tessera-$TAG.dmg"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "dist/Tessera-$TAG.dmg" --clobber
+          else
+            gh release create "$TAG" "dist/Tessera-$TAG.dmg" \
+              --title "Tessera $TAG" \
+              --generate-notes
+          fi
