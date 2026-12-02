@@ -163,8 +163,11 @@ Swift receives these as `TilePlan`, `TileRun`, `TileSummary` and
 
 ## Changes to the SDK
 
-The copy under `Sources/CImageProcessingSDK` improves on upstream commit
-287e32a in three ways:
+The previous (original) SDK is
+[sonne120/ImageProcessingSDK](https://github.com/sonne120/ImageProcessingSDK),
+
+The copy under `Sources/CImageProcessingSDK` improves on that version in
+three ways:
 
 - **Sleeping workers.** Upstream, a worker that finds its queue empty calls
   `yield()` and looks again, which keeps every core at 100 %. Here it spins
@@ -187,12 +190,3 @@ The copy under `Sources/CImageProcessingSDK` improves on upstream commit
 `Scripts/sync-sdk.sh` copies upstream over these files and would undo all three.
 
 
-## Limits
-
-- Tiled Resize and Composite are refused for images with fewer pixels than
-  grid cells along either axis (8 × 4 with the default grid), because
-  `ResizeOperation` reads out of bounds on empty tiles.
-- Tiled blur runs per tile, so tile borders are visible at large radii. That is
-  the SDK's behaviour, and the Qt client shows the same seams. Direct blur has
-  none.
-- The app bundle is signed ad hoc and is neither sandboxed nor notarised.
