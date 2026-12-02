@@ -195,4 +195,5 @@ three ways:
 
 ## License
 
-Released under the MIT License. See [LICENSE](LICENSE).
+The source code is published in this repository for reference and review only. No permission is granted to copy, modify, redistribute, or sell WareHound or any part of it, in source or binary form, without the written consent of the author.
+
