@@ -288,14 +288,6 @@ struct InspectorView: View {
                 }
 
                 TransformCard()
-
-                SectionHeader(
-                    title: "History",
-                    trailing: model.steps.count > 1 ? "\(model.steps.count - 1) applied" : nil
-                )
-                .padding(.top, 12)
-
-                HistoryList()
             }
             .padding(14)
         }
@@ -680,72 +672,5 @@ struct ParameterSlider: View {
                 value = min(max(rounded, range.lowerBound), range.upperBound)
             }
         )
-    }
-}
-
-struct HistoryList: View {
-    @EnvironmentObject private var model: AppModel
-
-    var body: some View {
-        if model.steps.isEmpty {
-            Text("Applied filters appear here. Click a step to go back to it.")
-                .font(.system(size: 11))
-                .foregroundStyle(.tertiary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 4)
-        } else {
-            VStack(spacing: 2) {
-                ForEach(Array(model.steps.enumerated()), id: \.element.id) { index, step in
-                    HistoryRow(
-                        step: step,
-                        isCurrent: index == model.cursor,
-                        isAhead: index > model.cursor
-                    )
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        model.jump(to: index)
-                    }
-                }
-            }
-        }
-    }
-}
-
-struct HistoryRow: View {
-    let step: HistoryStep
-    let isCurrent: Bool
-    let isAhead: Bool
-
-    var body: some View {
-        HStack(spacing: 9) {
-            Image(systemName: step.symbol)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(isCurrent ? Theme.accent : Color.secondary)
-                .frame(width: 18)
-
-            Text(step.title)
-                .font(.system(size: 12, weight: isCurrent ? .semibold : .regular))
-
-            Spacer(minLength: 6)
-
-            Text(detail)
-                .font(.system(size: 10.5).monospacedDigit())
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 6)
-        .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(isCurrent ? Theme.accent.opacity(0.16) : Color.clear)
-        )
-        .opacity(isAhead ? 0.45 : 1)
-    }
-
-    private var detail: String {
-        if let timing = step.timingText {
-            return "\(step.sizeText) \u{00B7} \(timing)"
-        }
-        return step.sizeText
     }
 }

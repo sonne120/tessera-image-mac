@@ -11,6 +11,9 @@ struct ContentView: View {
                     DocumentTabBar()
                 }
                 CanvasView()
+                if model.showHistory {
+                    HistoryPanel()
+                }
                 StatusBar()
             }
             InspectorView()
@@ -71,6 +74,11 @@ struct ContentView: View {
                     Label("Workers", systemImage: "cpu")
                 }
                 .help("Show the tiles being processed while the SDK works (\u{2325}\u{2318}G)")
+
+                Toggle(isOn: $model.showHistory) {
+                    Label("History", systemImage: "clock.arrow.circlepath")
+                }
+                .help("Show or hide the history strip under the image (\u{2318}Y)")
 
                 Button {
                     model.replayCurrentStep()

@@ -129,6 +129,8 @@ struct TesseraApp: App {
                     .disabled(!model.hasImage)
                 Toggle("Show Workers at Work", isOn: $model.showWorkers)
                     .keyboardShortcut("g", modifiers: [.command, .option])
+                Toggle("Show History", isOn: $model.showHistory)
+                    .keyboardShortcut("y", modifiers: .command)
                 Button("Replay Tiles") { model.replayCurrentStep() }
                     .keyboardShortcut("r", modifiers: .command)
                     .disabled(!model.canReplay)

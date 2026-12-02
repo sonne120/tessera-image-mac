@@ -17,6 +17,7 @@ final class AppModel: ObservableObject {
     @Published var errorMessage: String?
     @Published var showTiles = false
     @Published var showWorkers = true
+    @Published var showHistory = true
     @Published private(set) var playback: TilePlayback?
 
     var fitScale: CGFloat = 1

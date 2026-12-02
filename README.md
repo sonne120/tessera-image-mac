@@ -35,14 +35,17 @@ open Package.swift    # or work on it in Xcode
 
 ## What maps to what
 
-Every function of the SDK's C API is reachable from the app.
+Every function of the SDK's C API is reachable from the app. The rows follow the order of the
+filter cards in the inspector.
 
 | Tessera                  | Qt client button             | SDK call                                                     |
 |--------------------------|------------------------------|--------------------------------------------------------------|
+| Color Tint               | none (new in this copy)      | `ipsdk_process_tint(img, red, green, blue, amount, 1, 1)`, or the grid with "Use the tile grid" |
+| Crop                     | none (new in this copy)      | `ipsdk_crop_direct(src, dst, x, y, width, height)`           |
 | Blur, Tiled              | Apply Blur (r=20)            | `ipsdk_process_blur(img, radius, rows, cols)`                |
 | Blur, Direct             | none                         | `ipsdk_blur_direct(src, dst, radius)`                        |
-| Resize, Tiled            | Apply Resize (300x300)       | `ipsdk_process_resize_to(img, cols * tile, rows * tile, rows, cols)`; the Qt client's fixed 300 × 300 is `ipsdk_process_resize` |
-| Resize, Direct           | none                         | `ipsdk_resize_direct(src, dst, width, height)`               |
+| Resize, Tiled · N tiles  | Apply Resize (300x300)       | `ipsdk_process_resize_to(img, cols * tile, rows * tile, rows, cols)`; the Qt client's fixed 300 × 300 is `ipsdk_process_resize` |
+| Resize, Custom size      | none                         | `ipsdk_resize_direct(src, dst, width, height)`               |
 | Grayscale                | Apply Grayscale              | `ipsdk_process_grayscale(img, rows, cols)`                   |
 | Sharpen                  | Apply Sharpen                | `ipsdk_process_sharpen(img, amount, radius, threshold, 1, 1)`|
 | Sharpen, "Use the tile grid" | none                     | `ipsdk_process_sharpen(img, amount, radius, threshold, rows, cols)` |
@@ -52,7 +55,6 @@ Every function of the SDK's C API is reachable from the app.
 | Sepia                    | none (new in this copy)      | `ipsdk_process_sepia(img, rows, cols)`                       |
 | Sobel                    | none (new in this copy)      | `ipsdk_process_sobel(img, 1, 1)`, or the grid with "Use the tile grid" |
 | Rotate / Flip            | none (new in this copy)      | `ipsdk_transform_direct(src, dst, transform)`                |
-| Crop                     | none (new in this copy)      | `ipsdk_crop_direct(src, dst, x, y, width, height)`           |
 
 Defaults are the Qt client's: a 4 × 8 grid, blur radius 20, sharpen
 2.2 / 6.0 / 12 on the whole image. As in the Qt client, every filter is applied
@@ -73,7 +75,8 @@ Added on top of the Qt client:
 - idle workers sleep instead of keeping every core busy
 - a before/after curtain, zoom, and "Original" to compare with the source
 - drag and drop, export to PNG / JPEG / TIFF
-- undo, redo and a clickable history with the time each SDK call took
+- undo, redo and a clickable history strip under the image with the time
+  each SDK call took; it can be hidden (⌘Y)
 - a blur radius slider
 - EXIF orientation is applied on load
 
