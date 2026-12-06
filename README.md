@@ -1,5 +1,8 @@
 [![Build](https://github.com/sonne120/tessera-image-mac/actions/workflows/build-dmg.yml/badge.svg)](https://github.com/sonne120/tessera-image-mac/actions/workflows/build-dmg.yml)
 [![Release](https://img.shields.io/github/v/release/sonne120/tessera-image-mac?include_prereleases&label=release)](https://github.com/sonne120/tessera-image-mac/releases)
+[![Download](https://img.shields.io/badge/download-latest%20DMG-2ea44f?logo=apple&logoColor=white)](https://github.com/sonne120/tessera-image-mac/releases/latest)
+[![Last build](https://img.shields.io/badge/download-last%20build-blue?logo=githubactions&logoColor=white)](https://nightly.link/sonne120/tessera-image-mac/workflows/build-dmg/main/ARTIFACT_NAME.zip)
+[![Downloads](https://img.shields.io/github/downloads/sonne120/tessera-image-mac/total?label=downloads)](https://github.com/sonne120/tessera-image-mac/releases)
 ![Platform](https://img.shields.io/badge/platform-macOS%2014%2B-lightgrey?logo=apple)
 ![Swift](https://img.shields.io/badge/Swift-5.9-F05138?logo=swift&logoColor=white)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white)
