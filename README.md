@@ -28,7 +28,7 @@ canvas as it is queued, picked up and finished. Timings are measured on the
 worker threads, not simulated, and a built-in benchmark finds the fastest grid
 for the current image.
 
-![Blur on a 5616 × 3744 image, 4 × 8 tiles, each tile lit in its worker's colour](img/img_2.png)
+![Blur on a 5616 × 3744 image, 4 × 8 tiles, each tile lit in its worker's colour](img/img_1.png)
 
 ## Highlights
 
@@ -183,8 +183,6 @@ A ready DMG is attached to every
 is ad-hoc signed, so the first launch needs right-click → Open.
 
 ## Using the app
-
-![Colour tint on a 7 × 7 grid, replayed tile by tile](img/img_3.png)
 
 While a filter runs, each tile is dimmed while it waits in a worker's queue,
 lit in the worker's colour while it is processed, and replaced by its finished
