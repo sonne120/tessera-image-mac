@@ -1,21 +1,9 @@
 [![Build](https://github.com/sonne120/tessera-image-mac/actions/workflows/build-dmg.yml/badge.svg)](https://github.com/sonne120/tessera-image-mac/actions/workflows/build-dmg.yml)
-[![Release](https://img.shields.io/github/v/release/sonne120/tessera-image-mac?include_prereleases&label=release)](https://github.com/sonne120/tessera-image-mac/releases)
-![Release date](https://img.shields.io/github/release-date/sonne120/tessera-image-mac)
-![License](https://img.shields.io/github/license/sonne120/tessera-image-mac)
-
-[![Download](https://img.shields.io/badge/download-latest%20DMG-2ea44f?logo=apple&logoColor=white)](https://github.com/sonne120/tessera-image-mac/releases/latest)
-[![Last build](https://img.shields.io/badge/download-last%20build-blue?logo=githubactions&logoColor=white)](https://nightly.link/sonne120/tessera-image-mac/workflows/build-dmg/main/ARTIFACT_NAME.zip)
-[![Downloads](https://img.shields.io/github/downloads/sonne120/tessera-image-mac/total?label=downloads)](https://github.com/sonne120/tessera-image-mac/releases)
-![Downloads latest](https://img.shields.io/github/downloads/sonne120/tessera-image-mac/latest/total?label=latest%20release)
-
-![Stars](https://img.shields.io/github/stars/sonne120/tessera-image-mac?style=flat&logo=github)
-![Last commit](https://img.shields.io/github/last-commit/sonne120/tessera-image-mac)
-![Commit activity](https://img.shields.io/github/commit-activity/m/sonne120/tessera-image-mac)
-![Code size](https://img.shields.io/github/languages/code-size/sonne120/tessera-image-mac)
-
-![Platform](https://img.shields.io/badge/platform-macOS%2014%2B-lightgrey?logo=apple)
-![Swift](https://img.shields.io/badge/Swift-5.9-F05138?logo=swift&logoColor=white)
-![C++](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white)
+[![Download](https://img.shields.io/github/v/release/sonne120/tessera-image-mac?label=download&logo=apple&logoColor=white&color=2ea44f)](https://github.com/sonne120/tessera-image-mac/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/sonne120/tessera-image-mac/total?label=%E2%86%93)](https://github.com/sonne120/tessera-image-mac/releases)
+![macOS](https://img.shields.io/badge/macOS-14%2B-lightgrey)
+![Swift](https://img.shields.io/badge/Swift-5.9-F05138)
+![C++](https://img.shields.io/badge/C%2B%2B-20-00599C)
 
 # tessera-image-mac
 
