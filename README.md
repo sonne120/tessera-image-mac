@@ -16,7 +16,20 @@ canvas as it is queued, picked up and finished. Timings are measured on the
 worker threads, not simulated, and a built-in benchmark finds the fastest grid
 for the current image.
 
-![Blur on a 5616 × 3744 image, 4 × 8 tiles, each tile lit in its worker's colour](img/img_1.png)
+> [!IMPORTANT]
+> **Installing from the DMG?** The app is ad-hoc signed and not notarized, so
+> macOS reports it as "damaged" or "from an unidentified developer" on first
+> launch. After dragging tessera-image-mac to **Applications**, run this once
+> in Terminal:
+>
+> ```sh
+> xattr -dr com.apple.quarantine /Applications/tessera-image-mac.app
+> open /Applications/tessera-image-mac.app
+> ```
+>
+> After that the app opens normally. Repeat it after installing a newer DMG.
+
+![Blur on a 5616 × 3744 image, 8 × 8 tiles, each tile lit in its worker's colour](img/img_1.png)
 
 ## Highlights
 
@@ -168,7 +181,8 @@ open Package.swift    # or work on it in Xcode
 
 A ready DMG is attached to every
 [release](https://github.com/sonne120/tessera-image-mac/releases). The bundle
-is ad-hoc signed, so the first launch needs right-click → Open.
+is ad-hoc signed, so the first launch needs the one-time command shown
+[at the top](#tessera-image-mac).
 
 ## Using the app
 
