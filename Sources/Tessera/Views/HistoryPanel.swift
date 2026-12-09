@@ -16,6 +16,17 @@ struct HistoryPanel: View {
                         .font(.system(size: 10.5).monospacedDigit())
                         .foregroundStyle(.tertiary)
                 }
+                if model.compare && model.canCompare {
+                    Picker("Compare against", selection: $model.compareTarget) {
+                        ForEach(CompareTarget.allCases) { target in
+                            Text(target.rawValue).tag(target)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .controlSize(.mini)
+                    .frame(width: 190)
+                }
                 Spacer()
                 Button {
                     model.showHistory = false
@@ -45,12 +56,18 @@ struct HistoryPanel: View {
                                     number: index,
                                     step: step,
                                     isCurrent: index == model.cursor,
-                                    isAhead: index > model.cursor
+                                    isAhead: index > model.cursor,
+                                    isPinned: model.pinnedCompareStepID == step.id
                                 )
                                 .id(step.id)
                                 .contentShape(Rectangle())
                                 .onTapGesture {
                                     model.jump(to: index)
+                                }
+                                .contextMenu {
+                                    Button("Compare Against This Step") {
+                                        model.pinCompareStep(step.id)
+                                    }
                                 }
                             }
                         }
@@ -90,12 +107,13 @@ struct HistoryChip: View {
     let step: HistoryStep
     let isCurrent: Bool
     let isAhead: Bool
+    var isPinned: Bool = false
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: step.symbol)
+            Image(systemName: isPinned ? "pin.fill" : step.symbol)
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(isCurrent ? Theme.accent : Color.secondary)
+                .foregroundStyle(isPinned ? Theme.tone : (isCurrent ? Theme.accent : Color.secondary))
                 .frame(width: 16)
 
             VStack(alignment: .leading, spacing: 1) {

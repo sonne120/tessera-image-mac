@@ -75,7 +75,7 @@ final class SDKProgressTests: XCTestCase {
     func testResizedTilesReportTheirOutputSize() {
         let log = Log()
         let result = run(log: log, cancel: nil) { image, progress in
-            ipsdk_process_composite_ex(image, 2, 2, progress)
+            ipsdk_process_resize_ex(image, 2, 2, progress)
         }
         XCTAssertEqual(result.status, 0)
         XCTAssertEqual(result.width, 300)

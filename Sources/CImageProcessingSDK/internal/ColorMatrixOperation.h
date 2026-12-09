@@ -16,6 +16,8 @@ public:
     static ColorMatrix sepia();
     static ColorMatrix brightnessContrast(int brightness, double contrast);
     static ColorMatrix tint(int red, int green, int blue, double amount);
+    static ColorMatrix hueSaturation(double hueDegrees, double saturation);
+    static ColorMatrix levels(int blackPoint, int whitePoint);
     static ColorMatrix multiply(const ColorMatrix& second, const ColorMatrix& first);
 
 private:

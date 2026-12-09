@@ -38,16 +38,24 @@ enum Theme {
 extension ImageFilter {
     var symbol: String {
         switch self {
-        case .blur, .blurDirect: return "drop.fill"
+        case .blur, .blurSeamless, .blurDirect: return "drop.fill"
         case .resize, .resizeDirect, .resizeTiled: return "arrow.down.right.and.arrow.up.left"
         case .grayscale: return "circle.lefthalf.filled"
-        case .sharpen: return "sparkles"
-        case .composite: return "square.stack.3d.up.fill"
+        case .sharpen, .sharpenSeamless: return "sparkles"
         case .brightnessContrast: return "sun.max.fill"
         case .invert: return "circle.righthalf.filled"
         case .sepia: return "camera.filters"
-        case .sobel: return "square.dashed"
+        case .sobel, .sobelSeamless: return "square.dashed"
         case .tint: return "paintbrush.fill"
+        case .hueSaturation: return "paintpalette.fill"
+        case .gaussianBlur: return "aqi.medium"
+        case .bilateral: return "wand.and.stars"
+        case .levelsGamma: return "chart.bar.fill"
+        case .vignette: return "circle.dashed"
+        case .filmGrain: return "sparkles.rectangle.stack"
+        case .colorMatrix: return "slider.horizontal.3"
+        case .colorMatrixBlur: return "drop.halffull"
+        case .colorMatrixGamma: return "slider.horizontal.3"
         case let .transform(transform): return transform.symbol
         case .crop: return "crop"
         }
@@ -55,16 +63,21 @@ extension ImageFilter {
 
     var tint: Color {
         switch self {
-        case .blur, .blurDirect: return Theme.blur
+        case .blur, .blurSeamless, .blurDirect: return Theme.blur
         case .resize, .resizeDirect, .resizeTiled: return Theme.resize
         case .grayscale: return Theme.grayscale
-        case .sharpen: return Theme.sharpen
-        case .composite: return Theme.composite
+        case .sharpen, .sharpenSeamless: return Theme.sharpen
         case .brightnessContrast: return Theme.tone
         case .invert: return Theme.invert
         case .sepia: return Theme.sepia
-        case .sobel: return Theme.sobel
-        case .tint: return Theme.accent
+        case .sobel, .sobelSeamless: return Theme.sobel
+        case .tint, .colorMatrix, .colorMatrixBlur, .colorMatrixGamma: return Theme.accent
+        case .hueSaturation: return Theme.composite
+        case .gaussianBlur: return Theme.blur
+        case .bilateral: return Theme.sharpen
+        case .levelsGamma: return Theme.tone
+        case .vignette: return Theme.sepia
+        case .filmGrain: return Theme.grayscale
         case .transform: return Theme.transform
         case .crop: return Theme.crop
         }

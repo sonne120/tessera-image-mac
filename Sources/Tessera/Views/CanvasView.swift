@@ -31,9 +31,10 @@ struct CanvasView: View {
                 .contentShape(Rectangle())
                 .onTapGesture { model.skipPlayback() }
             } else if let image = model.displayedImage {
+                let shownImage = (!model.showOriginal ? model.previewImage : nil) ?? image
                 stage(viewport: viewport) {
                     ImageStage(
-                        image: image,
+                        image: shownImage,
                         tiles: model.showTiles ? tileMap : nil,
                         zoom: model.zoom,
                         before: model.compareImage,
@@ -49,6 +50,10 @@ struct CanvasView: View {
 
             if model.hasImage, model.showOriginal {
                 CanvasBadge(text: "ORIGINAL", tint: Theme.accent)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .padding(16)
+            } else if model.hasImage, model.previewImage != nil, model.playback == nil {
+                CanvasBadge(text: "LIVE PREVIEW", tint: Theme.tone)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .padding(16)
             }
@@ -68,6 +73,11 @@ struct CanvasView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     .padding(.bottom, 22)
                     .transition(.opacity)
+            } else if model.hasImage, let hint = model.undoHint {
+                UndoHintHUD(hint: hint)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .padding(.bottom, 22)
+                    .transition(.opacity)
             }
 
             if isDropTargeted, model.hasImage {
@@ -81,6 +91,7 @@ struct CanvasView: View {
         .animation(.easeInOut(duration: 0.18), value: model.cursor)
         .animation(.easeInOut(duration: 0.18), value: model.showOriginal)
         .animation(.easeInOut(duration: 0.18), value: model.isBusy)
+        .animation(.easeInOut(duration: 0.18), value: model.undoHint)
         .gesture(
             MagnifyGesture()
                 .onChanged { value in
@@ -630,7 +641,14 @@ struct PlaybackHUD: View {
                     Text(headline(done: status.done))
                         .font(.system(size: 12, weight: .medium).monospacedDigit())
                         .lineLimit(1)
-                    if playback.replay == nil, model.canCancel {
+                    if playback.replay != nil {
+                        Button("Skip") { model.skipPlayback() }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .help("Skip the slowed-down replay and keep the result")
+                    }
+                    // Same button in every phase and for every kind of change.
+                    if model.canCancel {
                         CancelButton { model.cancel() }
                     }
                 }
@@ -734,6 +752,11 @@ struct EmptyStateView: View {
             Text("\u{2318}O")
                 .font(.system(size: 11, weight: .medium, design: .rounded))
                 .foregroundStyle(.tertiary)
+
+            if !model.recentFiles.isEmpty {
+                RecentFilesList()
+                    .padding(.top, 6)
+            }
         }
         .padding(.horizontal, 48)
         .padding(.vertical, 44)
@@ -750,6 +773,65 @@ struct EmptyStateView: View {
                 )
         )
         .animation(.easeInOut(duration: 0.15), value: isTargeted)
+    }
+}
+
+/// Previously opened images, shown under the Open button on the empty canvas.
+struct RecentFilesList: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var hovered: URL?
+
+    private static let shown = 5
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text("Recent")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Clear") { model.clearRecentFiles() }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 8)
+            .padding(.bottom, 4)
+
+            ForEach(model.recentFiles.prefix(Self.shown), id: \.self) { url in
+                Button {
+                    model.open(url)
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "photo")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Theme.accent)
+                        Text(url.lastPathComponent)
+                            .font(.system(size: 12))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer(minLength: 8)
+                        Text(url.deletingLastPathComponent().lastPathComponent)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                            .truncationMode(.head)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(Color.white.opacity(hovered == url ? 0.07 : 0))
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { hovered = $0 ? url : (hovered == url ? nil : hovered) }
+                .help(url.path)
+                .disabled(model.isBusy)
+            }
+        }
+        .frame(maxWidth: .infinity)
     }
 }
 
@@ -773,11 +855,64 @@ struct CancelButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button("Cancel", action: action)
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Text("Cancel")
+                Text("esc")
+                    .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .keyboardShortcut(.cancelAction)
+        .help("Cancel this change: it is not applied, and nothing after it runs (Esc)")
+    }
+}
+
+/// Appears for a few seconds after a change: what was applied and a one-click way back.
+struct UndoHintHUD: View {
+    @EnvironmentObject private var model: AppModel
+    let hint: AppModel.UndoHint
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.sobel)
+            Text(hint.text)
+                .font(.system(size: 12, weight: .medium))
+                .lineLimit(1)
+            Button {
+                model.undoLastChange()
+            } label: {
+                HStack(spacing: 5) {
+                    Text(hint.steps > 1 ? "Undo all \(hint.steps)" : "Undo")
+                    if hint.steps == 1 {
+                        Text("\u{2318}Z")
+                            .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
             .buttonStyle(.bordered)
             .controlSize(.small)
-            .keyboardShortcut(.cancelAction)
-            .help("Stop the filter: tiles that have not started are skipped (Esc)")
+            .help(hint.steps > 1 ? "Take back all \(hint.steps) steps of this change" : "Take back this change (\u{2318}Z)")
+            Button {
+                model.dismissUndoHint()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("Dismiss")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(Theme.stroke, lineWidth: 1))
+        .shadow(color: Color.black.opacity(0.4), radius: 14, x: 0, y: 6)
     }
 }
 

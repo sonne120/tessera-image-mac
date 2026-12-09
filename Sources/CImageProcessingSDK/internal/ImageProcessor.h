@@ -49,6 +49,10 @@ public:
     // copied by value into the worker's ring buffer, so the processed pixels
     // must be written back here for reassembleImage() to find them.
     ImageRegion* output = nullptr;
+    int cropX = 0;
+    int cropY = 0;
+    int cropW = 0;
+    int cropH = 0;
     ipsdk_progress_t progress{nullptr, nullptr, nullptr};
     int worker = 0;
 
@@ -114,14 +118,32 @@ public:
         }
 
         if (!stopped && current_buffer.data && current_buffer.width > 0 && current_buffer.height > 0) {
-            int out_size = current_buffer.width * current_buffer.height * current_buffer.channels;
-
             ImageRegion* dst = output ? output : &region;
-            dst->pixelData.assign(current_buffer.data, current_buffer.data + out_size);
-            dst->width = current_buffer.width;
-            dst->height = current_buffer.height;
-            dst->channels = current_buffer.channels;
-            notify(IPSDK_TILE_FINISHED, &current_buffer);
+
+            if (cropW > 0 && cropH > 0 &&
+                cropX >= 0 && cropY >= 0 &&
+                cropX + cropW <= current_buffer.width &&
+                cropY + cropH <= current_buffer.height) {
+                const int ch = current_buffer.channels;
+                dst->pixelData.resize(static_cast<size_t>(cropW) * cropH * ch);
+                for (int row = 0; row < cropH; ++row) {
+                    const unsigned char* srcRow = current_buffer.data + ((cropY + row) * current_buffer.width + cropX) * ch;
+                    unsigned char* dstRow = dst->pixelData.data() + static_cast<size_t>(row) * cropW * ch;
+                    std::memcpy(dstRow, srcRow, static_cast<size_t>(cropW) * ch);
+                }
+                dst->width = cropW;
+                dst->height = cropH;
+                dst->channels = ch;
+                SDK_Image_t cropped{cropW, cropH, ch, dst->pixelData.data()};
+                notify(IPSDK_TILE_FINISHED, &cropped);
+            } else {
+                int out_size = current_buffer.width * current_buffer.height * current_buffer.channels;
+                dst->pixelData.assign(current_buffer.data, current_buffer.data + out_size);
+                dst->width = current_buffer.width;
+                dst->height = current_buffer.height;
+                dst->channels = current_buffer.channels;
+                notify(IPSDK_TILE_FINISHED, &current_buffer);
+            }
         }
 
         ipsdk_free_image(&current_buffer);
@@ -138,22 +160,36 @@ public:
     ImageProcessor(int numWorkers = 0);
     ~ImageProcessor();
 
-    // Composite operation: Blur -> Resize
-    bool process(SDK_Image_t* image, int rows, int cols, const ipsdk_progress_t* progress = nullptr);
-
     // Single operations
     bool processBlur(SDK_Image_t* image, int radius, int rows, int cols,
-                     const ipsdk_progress_t* progress = nullptr);
+                     const ipsdk_progress_t* progress = nullptr, bool seamless = true);
     bool processResize(SDK_Image_t* image, int rows, int cols, const ipsdk_progress_t* progress = nullptr);
     bool processResizeTo(SDK_Image_t* image, int width, int height, int rows, int cols,
                          const ipsdk_progress_t* progress = nullptr);
     bool processGrayscale(SDK_Image_t* image, int rows, int cols, const ipsdk_progress_t* progress = nullptr);
     bool processSharpen(SDK_Image_t* image, double amount, double sigma, int threshold, int rows, int cols,
-                        const ipsdk_progress_t* progress = nullptr);
+                        const ipsdk_progress_t* progress = nullptr, bool seamless = true);
 
     bool processColorMatrix(SDK_Image_t* image, const ColorMatrix& matrix, int rows, int cols,
                             const ipsdk_progress_t* progress = nullptr);
-    bool processSobel(SDK_Image_t* image, int rows, int cols, const ipsdk_progress_t* progress = nullptr);
+    bool processColorMatrixBlur(SDK_Image_t* image, const ColorMatrix& matrix, int radius, int rows, int cols,
+                                const ipsdk_progress_t* progress = nullptr);
+    bool processColorMatrixGamma(SDK_Image_t* image, const ColorMatrix& matrix, double gamma, int blurRadius,
+                                 int rows, int cols, const ipsdk_progress_t* progress = nullptr);
+    bool processSobel(SDK_Image_t* image, int rows, int cols, const ipsdk_progress_t* progress = nullptr,
+                      bool seamless = true);
+    bool processGaussianBlur(SDK_Image_t* image, double sigma, int rows, int cols,
+                             const ipsdk_progress_t* progress = nullptr, bool seamless = true);
+    bool processBilateral(SDK_Image_t* image, double spatialSigma, double rangeSigma, int rows, int cols,
+                          const ipsdk_progress_t* progress = nullptr, bool seamless = true);
+    bool processLevelsGamma(SDK_Image_t* image, int blackPoint, int whitePoint, double gamma, int rows, int cols,
+                            const ipsdk_progress_t* progress = nullptr);
+    bool processVignette(SDK_Image_t* image, double strength, double radius, int rows, int cols,
+                         const ipsdk_progress_t* progress = nullptr);
+    bool processFilmGrain(SDK_Image_t* image, double amount, uint32_t seed, int rows, int cols,
+                          const ipsdk_progress_t* progress = nullptr);
+    bool computeHistogram(const SDK_Image_t* image, int rows, int cols,
+                          ipsdk_histogram_t* out, const ipsdk_progress_t* progress = nullptr);
 
     int workerCount() const { return numWorkers; }
 
@@ -161,14 +197,17 @@ private:
     using PipelineBuilder = std::function<void(CompositeTask&, ImageRegion&, int, int)>;
 
     bool executeParallelPipeline(SDK_Image_t* image, int rows, int cols, const PipelineBuilder& buildPipeline,
-                                 int targetW = 0, int targetH = 0, const ipsdk_progress_t* progress = nullptr);
+                                 int targetW = 0, int targetH = 0, const ipsdk_progress_t* progress = nullptr,
+                                 int halo = 0);
     std::vector<ImageRegion> splitIntoRegions(const SDK_Image_t* source, int rows, int cols) const;
+    std::vector<ImageRegion> splitIntoRegionsWithHalo(const SDK_Image_t* source, int rows, int cols, int halo,
+                                                      std::vector<Rect>& cropRects) const;
     void reassembleImage(SDK_Image_t* image, const std::vector<ImageRegion>& results, int targetWidth, int targetHeight) const;
     void workerLoop(int workerId);
 
     void wake(int workerId);
 
-    std::unique_ptr<SpscRingBuffer<CompositeTask, 64>[]> buffers;
+    std::unique_ptr<SpscRingBuffer<CompositeTask, 1024>[]> buffers;
     std::vector<std::thread> workers;
     std::atomic<bool> isRunning;
     int numWorkers;

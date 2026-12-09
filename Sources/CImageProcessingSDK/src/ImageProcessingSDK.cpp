@@ -4,6 +4,7 @@
 #include "ResizeOperation.h"
 #include "TransformOperation.h"
 #include "CropOperation.h"
+#include <atomic>
 #include <cstdlib>
 #include <memory>
 #include <algorithm>
@@ -37,28 +38,44 @@ void ipsdk_free_image(SDK_Image_t* img) {
     }
 }
 
-int ipsdk_blur_direct(const SDK_Image_t* src, SDK_Image_t* dst, int radius) {
+int ipsdk_blur_direct_ex(const SDK_Image_t* src, SDK_Image_t* dst, int radius,
+                         const ipsdk_progress_t* progress) {
     if (!src || !dst || !src->data) return -1;
+    const ipsdk_cancel_t* cancel = progress ? progress->cancel : nullptr;
+    if (ipsdk_cancel_requested(cancel)) return IPSDK_CANCELLED;
 
     try {
         BlurOperation op(radius);
-        op.apply(src, dst);
+        if (!op.applyCancelable(src, dst, cancel)) {
+            return ipsdk_cancel_requested(cancel) ? IPSDK_CANCELLED : -1;
+        }
         return 0;
     } catch (...) {
         return -1;
     }
 }
 
-int ipsdk_resize_direct(const SDK_Image_t* src, SDK_Image_t* dst, int new_w, int new_h) {
+int ipsdk_blur_direct(const SDK_Image_t* src, SDK_Image_t* dst, int radius) {
+    return ipsdk_blur_direct_ex(src, dst, radius, nullptr);
+}
+
+int ipsdk_resize_direct_ex(const SDK_Image_t* src, SDK_Image_t* dst, int new_w, int new_h,
+                           const ipsdk_progress_t* progress) {
     if (!src || !dst || !src->data) return -1;
+    const ipsdk_cancel_t* cancel = progress ? progress->cancel : nullptr;
+    if (ipsdk_cancel_requested(cancel)) return IPSDK_CANCELLED;
 
     try {
         ResizeOperation op(new_w, new_h);
         op.apply(src, dst);
-        return 0;
+        return ipsdk_cancel_requested(cancel) ? IPSDK_CANCELLED : 0;
     } catch (...) {
         return -1;
     }
+}
+
+int ipsdk_resize_direct(const SDK_Image_t* src, SDK_Image_t* dst, int new_w, int new_h) {
+    return ipsdk_resize_direct_ex(src, dst, new_w, new_h, nullptr);
 }
 
 }
@@ -79,7 +96,12 @@ namespace {
 extern "C" {
 int ipsdk_process_blur_ex(SDK_Image_t* image, int radius, int rows, int cols,
                           const ipsdk_progress_t* progress) {
-    return run_tiled(image, [&](ip::ImageProcessor& p) { return p.processBlur(image, radius, rows, cols, progress); });
+    return run_tiled(image, [&](ip::ImageProcessor& p) { return p.processBlur(image, radius, rows, cols, progress, true); });
+}
+
+int ipsdk_process_blur_seamless_ex(SDK_Image_t* image, int radius, int rows, int cols,
+                                   const ipsdk_progress_t* progress) {
+    return run_tiled(image, [&](ip::ImageProcessor& p) { return p.processBlur(image, radius, rows, cols, progress, true); });
 }
 
 int ipsdk_process_resize_ex(SDK_Image_t* image, int rows, int cols, const ipsdk_progress_t* progress) {
@@ -106,12 +128,15 @@ int ipsdk_process_grayscale_ex(SDK_Image_t* image, int rows, int cols, const ips
 int ipsdk_process_sharpen_ex(SDK_Image_t* image, double amount, double sigma, int threshold,
                              int rows, int cols, const ipsdk_progress_t* progress) {
     return run_tiled(image, [&](ip::ImageProcessor& p) {
-        return p.processSharpen(image, amount, sigma, threshold, rows, cols, progress);
+        return p.processSharpen(image, amount, sigma, threshold, rows, cols, progress, true);
     });
 }
 
-int ipsdk_process_composite_ex(SDK_Image_t* image, int rows, int cols, const ipsdk_progress_t* progress) {
-    return run_tiled(image, [&](ip::ImageProcessor& p) { return p.process(image, rows, cols, progress); });
+int ipsdk_process_sharpen_seamless_ex(SDK_Image_t* image, double amount, double sigma, int threshold,
+                                      int rows, int cols, const ipsdk_progress_t* progress) {
+    return run_tiled(image, [&](ip::ImageProcessor& p) {
+        return p.processSharpen(image, amount, sigma, threshold, rows, cols, progress, true);
+    });
 }
 
 int ipsdk_process_color_matrix_ex(SDK_Image_t* image, const double matrix[12], int rows, int cols,
@@ -120,6 +145,26 @@ int ipsdk_process_color_matrix_ex(SDK_Image_t* image, const double matrix[12], i
     ColorMatrix m;
     std::copy(matrix, matrix + 12, m.begin());
     return run_tiled(image, [&](ip::ImageProcessor& p) { return p.processColorMatrix(image, m, rows, cols, progress); });
+}
+
+int ipsdk_process_color_matrix_blur_ex(SDK_Image_t* image, const double matrix[12], int radius,
+                                       int rows, int cols, const ipsdk_progress_t* progress) {
+    if (!matrix || radius < 0) return -1;
+    ColorMatrix m;
+    std::copy(matrix, matrix + 12, m.begin());
+    return run_tiled(image, [&](ip::ImageProcessor& p) {
+        return p.processColorMatrixBlur(image, m, radius, rows, cols, progress);
+    });
+}
+
+int ipsdk_process_color_matrix_gamma_ex(SDK_Image_t* image, const double matrix[12], double gamma, int blur_radius,
+                                        int rows, int cols, const ipsdk_progress_t* progress) {
+    if (!matrix || gamma <= 0.0 || blur_radius < 0) return -1;
+    ColorMatrix m;
+    std::copy(matrix, matrix + 12, m.begin());
+    return run_tiled(image, [&](ip::ImageProcessor& p) {
+        return p.processColorMatrixGamma(image, m, gamma, blur_radius, rows, cols, progress);
+    });
 }
 
 int ipsdk_process_color_matrix(SDK_Image_t* image, const double matrix[12], int rows, int cols) {
@@ -184,6 +229,18 @@ void ipsdk_color_matrix_tint(double matrix[12], int red, int green, int blue, do
     std::copy(m.begin(), m.end(), matrix);
 }
 
+void ipsdk_color_matrix_levels(double matrix[12], int black_point, int white_point) {
+    if (!matrix) return;
+    const ColorMatrix m = ColorMatrixOperation::levels(black_point, white_point);
+    std::copy(m.begin(), m.end(), matrix);
+}
+
+void ipsdk_color_matrix_hue_saturation(double matrix[12], double hue_degrees, double saturation) {
+    if (!matrix) return;
+    const ColorMatrix m = ColorMatrixOperation::hueSaturation(hue_degrees, saturation);
+    std::copy(m.begin(), m.end(), matrix);
+}
+
 void ipsdk_color_matrix_multiply(const double second[12], const double first[12], double result[12]) {
     if (!second || !first || !result) return;
     ColorMatrix a, b;
@@ -194,7 +251,11 @@ void ipsdk_color_matrix_multiply(const double second[12], const double first[12]
 }
 
 int ipsdk_process_sobel_ex(SDK_Image_t* image, int rows, int cols, const ipsdk_progress_t* progress) {
-    return run_tiled(image, [&](ip::ImageProcessor& p) { return p.processSobel(image, rows, cols, progress); });
+    return run_tiled(image, [&](ip::ImageProcessor& p) { return p.processSobel(image, rows, cols, progress, true); });
+}
+
+int ipsdk_process_sobel_seamless_ex(SDK_Image_t* image, int rows, int cols, const ipsdk_progress_t* progress) {
+    return run_tiled(image, [&](ip::ImageProcessor& p) { return p.processSobel(image, rows, cols, progress, true); });
 }
 
 int ipsdk_process_brightness_contrast(SDK_Image_t* image, int brightness, double contrast, int rows, int cols) {
@@ -217,14 +278,93 @@ int ipsdk_process_tint(SDK_Image_t* image, int red, int green, int blue, double 
     return ipsdk_process_tint_ex(image, red, green, blue, amount, rows, cols, nullptr);
 }
 
-int ipsdk_crop_direct(const SDK_Image_t* src, SDK_Image_t* dst, int x, int y, int width, int height) {
+int ipsdk_process_hue_saturation_ex(SDK_Image_t* image, double hue_degrees, double saturation,
+                                    int rows, int cols, const ipsdk_progress_t* progress) {
+    const ColorMatrix m = ColorMatrixOperation::hueSaturation(hue_degrees, saturation);
+    return ipsdk_process_color_matrix_ex(image, m.data(), rows, cols, progress);
+}
+
+int ipsdk_process_gaussian_blur_ex(SDK_Image_t* image, double sigma, int rows, int cols,
+                                   const ipsdk_progress_t* progress) {
+    if (sigma <= 0.0) return -1;
+    return run_tiled(image, [&](ip::ImageProcessor& p) {
+        return p.processGaussianBlur(image, sigma, rows, cols, progress, true);
+    });
+}
+
+int ipsdk_process_bilateral_ex(SDK_Image_t* image, double spatial_sigma, double range_sigma,
+                               int rows, int cols, const ipsdk_progress_t* progress) {
+    if (spatial_sigma <= 0.0 || range_sigma <= 0.0) return -1;
+    return run_tiled(image, [&](ip::ImageProcessor& p) {
+        return p.processBilateral(image, spatial_sigma, range_sigma, rows, cols, progress, true);
+    });
+}
+
+int ipsdk_process_levels_gamma_ex(SDK_Image_t* image, int black_point, int white_point, double gamma,
+                                  int rows, int cols, const ipsdk_progress_t* progress) {
+    if (black_point < 0 || white_point > 255 || black_point >= white_point || gamma <= 0.0) return -1;
+    return run_tiled(image, [&](ip::ImageProcessor& p) {
+        return p.processLevelsGamma(image, black_point, white_point, gamma, rows, cols, progress);
+    });
+}
+
+int ipsdk_process_vignette_ex(SDK_Image_t* image, double strength, double radius,
+                              int rows, int cols, const ipsdk_progress_t* progress) {
+    return run_tiled(image, [&](ip::ImageProcessor& p) {
+        return p.processVignette(image, strength, radius, rows, cols, progress);
+    });
+}
+
+int ipsdk_process_film_grain_ex(SDK_Image_t* image, double amount, uint32_t seed,
+                                int rows, int cols, const ipsdk_progress_t* progress) {
+    return run_tiled(image, [&](ip::ImageProcessor& p) {
+        return p.processFilmGrain(image, amount, seed, rows, cols, progress);
+    });
+}
+
+int ipsdk_compute_histogram(const SDK_Image_t* image, int rows, int cols,
+                            ipsdk_histogram_t* out, const ipsdk_progress_t* progress) {
+    if (!image || !image->data || !out || rows <= 0 || cols <= 0) return -1;
+    try {
+        return get_processor()->computeHistogram(image, rows, cols, out, progress) ? 0 : IPSDK_CANCELLED;
+    } catch (...) {
+        return -1;
+    }
+}
+
+int ipsdk_crop_direct_ex(const SDK_Image_t* src, SDK_Image_t* dst, int x, int y, int width, int height,
+                         const ipsdk_progress_t* progress) {
     if (!src || !dst || !src->data || src->width <= 0 || src->height <= 0) return -1;
     if (x < 0 || y < 0 || width <= 0 || height <= 0) return -1;
     if (x > src->width - width || y > src->height - height) return -1;
+    const ipsdk_cancel_t* cancel = progress ? progress->cancel : nullptr;
+    if (ipsdk_cancel_requested(cancel)) return IPSDK_CANCELLED;
 
     try {
         CropOperation op(x, y, width, height);
         op.apply(src, dst);
+        if (ipsdk_cancel_requested(cancel)) return IPSDK_CANCELLED;
+        return dst->data ? 0 : -1;
+    } catch (...) {
+        return -1;
+    }
+}
+
+int ipsdk_crop_direct(const SDK_Image_t* src, SDK_Image_t* dst, int x, int y, int width, int height) {
+    return ipsdk_crop_direct_ex(src, dst, x, y, width, height, nullptr);
+}
+
+int ipsdk_transform_direct_ex(const SDK_Image_t* src, SDK_Image_t* dst, int transform,
+                              const ipsdk_progress_t* progress) {
+    if (!src || !dst || !src->data) return -1;
+    if (transform < IPSDK_ROTATE_90 || transform > IPSDK_FLIP_VERTICAL) return -1;
+    const ipsdk_cancel_t* cancel = progress ? progress->cancel : nullptr;
+    if (ipsdk_cancel_requested(cancel)) return IPSDK_CANCELLED;
+
+    try {
+        TransformOperation op(static_cast<TransformOperation::Kind>(transform));
+        op.apply(src, dst);
+        if (ipsdk_cancel_requested(cancel)) return IPSDK_CANCELLED;
         return dst->data ? 0 : -1;
     } catch (...) {
         return -1;
@@ -232,16 +372,7 @@ int ipsdk_crop_direct(const SDK_Image_t* src, SDK_Image_t* dst, int x, int y, in
 }
 
 int ipsdk_transform_direct(const SDK_Image_t* src, SDK_Image_t* dst, int transform) {
-    if (!src || !dst || !src->data) return -1;
-    if (transform < IPSDK_ROTATE_90 || transform > IPSDK_FLIP_VERTICAL) return -1;
-
-    try {
-        TransformOperation op(static_cast<TransformOperation::Kind>(transform));
-        op.apply(src, dst);
-        return dst->data ? 0 : -1;
-    } catch (...) {
-        return -1;
-    }
+    return ipsdk_transform_direct_ex(src, dst, transform, nullptr);
 }
 
 int ipsdk_process_blur(SDK_Image_t* image, int radius, int rows, int cols) {
@@ -260,10 +391,6 @@ int ipsdk_process_sharpen(SDK_Image_t* image, double amount, double sigma, int t
     return ipsdk_process_sharpen_ex(image, amount, sigma, threshold, rows, cols, nullptr);
 }
 
-int ipsdk_process_composite(SDK_Image_t* image, int rows, int cols) {
-    return ipsdk_process_composite_ex(image, rows, cols, nullptr);
-}
-
 ipsdk_cancel_t* ipsdk_cancel_create(void) {
     return new (std::nothrow) ipsdk_cancel;
 }
@@ -278,6 +405,21 @@ int ipsdk_cancel_requested(const ipsdk_cancel_t* cancel) {
 
 void ipsdk_cancel_destroy(ipsdk_cancel_t* cancel) {
     delete cancel;
+}
+}
+
+namespace ip {
+    std::atomic<bool> g_simd_enabled{true};
+}
+
+extern "C" {
+
+void ipsdk_set_simd_enabled(int enabled) {
+    ip::g_simd_enabled.store(enabled != 0, std::memory_order_release);
+}
+
+int ipsdk_get_simd_enabled(void) {
+    return ip::g_simd_enabled.load(std::memory_order_acquire) ? 1 : 0;
 }
 
 int ipsdk_worker_count(void) {

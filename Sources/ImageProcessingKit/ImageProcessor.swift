@@ -70,13 +70,18 @@ public struct TileEvent: Sendable {
 public final class ProcessingCancellation: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
+    private var nativeCancel: OpaquePointer?
 
     public init() {}
 
     public func cancel() {
         lock.lock()
         cancelled = true
+        let native = nativeCancel
         lock.unlock()
+        if let native {
+            ipsdk_cancel_request(native)
+        }
     }
 
     public var isCancelled: Bool {
@@ -84,9 +89,52 @@ public final class ProcessingCancellation: @unchecked Sendable {
         defer { lock.unlock() }
         return cancelled
     }
+
+    func attachNativeCancel(_ cancelPtr: OpaquePointer?) {
+        lock.lock()
+        nativeCancel = cancelPtr
+        let alreadyCancelled = cancelled
+        lock.unlock()
+        if alreadyCancelled, let cancelPtr {
+            ipsdk_cancel_request(cancelPtr)
+        }
+    }
 }
 
 public typealias TileObserver = @Sendable (TileEvent) -> Void
+
+public struct ImageHistogram: Sendable, Equatable {
+    public let red: [Int]
+    public let green: [Int]
+    public let blue: [Int]
+    public let luma: [Int]
+    public let pixelCount: Int
+
+    public func autoLevelsBounds(clipFraction: Double = 0.005) -> (blackPoint: Int, whitePoint: Int) {
+        guard pixelCount > 0 else { return (0, 255) }
+        let threshold = max(1, Int(Double(pixelCount) * clipFraction))
+        var bp = 0
+        var acc = 0
+        for i in 0..<256 {
+            acc += luma[i]
+            if acc >= threshold {
+                bp = i
+                break
+            }
+        }
+        var wp = 255
+        acc = 0
+        for i in stride(from: 255, through: 0, by: -1) {
+            acc += luma[i]
+            if acc >= threshold {
+                wp = i
+                break
+            }
+        }
+        if bp >= wp { return (0, 255) }
+        return (bp, wp)
+    }
+}
 
 public struct ProcessingResult: Sendable {
     public let buffer: PixelBuffer
@@ -140,6 +188,11 @@ public final class ImageProcessor: @unchecked Sendable {
     private init() {}
 
     public static var workerCount: Int { Int(ipobs_worker_count()) }
+
+    public static var isSIMDEnabled: Bool {
+        get { ipsdk_get_simd_enabled() != 0 }
+        set { ipsdk_set_simd_enabled(newValue ? 1 : 0) }
+    }
 
     public static func plan(
         width: Int,
@@ -238,6 +291,112 @@ public final class ImageProcessor: @unchecked Sendable {
         }
     }
 
+    public func histogram(of buffer: PixelBuffer, grid: TileGrid = .standard) async throws -> ImageHistogram {
+        try await perform {
+            try ImageProcessor.computeHistogram(of: buffer, grid: grid)
+        }
+    }
+
+    public static func computeHistogram(of buffer: PixelBuffer, grid: TileGrid = .standard) throws -> ImageHistogram {
+        guard grid.isValid else { throw ProcessingError.invalidGrid }
+        guard buffer.byteCount <= Int(Int32.max) else { throw ProcessingError.imageTooLarge }
+        var hist = ipsdk_histogram_t()
+        let status: Int32 = buffer.data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Int32 in
+            guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return -1 }
+            var img = SDK_Image_t(
+                width: Int32(buffer.width),
+                height: Int32(buffer.height),
+                channels: Int32(PixelBuffer.channels),
+                data: UnsafeMutablePointer(mutating: base)
+            )
+            return ipsdk_compute_histogram(&img, Int32(grid.rows), Int32(grid.cols), &hist, nil)
+        }
+        guard status == 0 else { throw ProcessingError.sdkFailure(code: Int(status)) }
+        let r = withUnsafeBytes(of: hist.red) { Array($0.bindMemory(to: UInt32.self)).map(Int.init) }
+        let g = withUnsafeBytes(of: hist.green) { Array($0.bindMemory(to: UInt32.self)).map(Int.init) }
+        let b = withUnsafeBytes(of: hist.blue) { Array($0.bindMemory(to: UInt32.self)).map(Int.init) }
+        let l = withUnsafeBytes(of: hist.luma) { Array($0.bindMemory(to: UInt32.self)).map(Int.init) }
+        return ImageHistogram(red: r, green: g, blue: b, luma: l, pixelCount: Int(hist.pixel_count))
+    }
+
+    /// Levels without gamma as a colour matrix: black and white point only.
+    public static func levelsMatrix(blackPoint: Int, whitePoint: Int) -> [Double] {
+        var m = [Double](repeating: 0, count: 12)
+        ipsdk_color_matrix_levels(&m, Int32(blackPoint), Int32(whitePoint))
+        return m
+    }
+
+    public static func multiplyColorMatrices(_ second: [Double], _ first: [Double]) -> [Double] {
+        guard second.count == 12, first.count == 12 else { return second }
+        var result = [Double](repeating: 0, count: 12)
+        second.withUnsafeBufferPointer { sPtr in
+            first.withUnsafeBufferPointer { fPtr in
+                result.withUnsafeMutableBufferPointer { rPtr in
+                    ipsdk_color_matrix_multiply(sPtr.baseAddress, fPtr.baseAddress, rPtr.baseAddress)
+                }
+            }
+        }
+        return result
+    }
+
+    public static func colorMatrix(for filter: ImageFilter) -> [Double]? {
+        var m = [Double](repeating: 0, count: 12)
+        switch filter {
+        case .grayscale:
+            ipsdk_color_matrix_grayscale(&m)
+        case .invert:
+            ipsdk_color_matrix_invert(&m)
+        case .sepia:
+            ipsdk_color_matrix_sepia(&m)
+        case let .brightnessContrast(brightness, contrast):
+            ipsdk_color_matrix_brightness_contrast(&m, Int32(brightness), contrast)
+        case let .tint(red, green, blue, amount):
+            ipsdk_color_matrix_tint(&m, Int32(red), Int32(green), Int32(blue), amount)
+        case let .hueSaturation(hue, saturation):
+            ipsdk_color_matrix_hue_saturation(&m, hue, saturation)
+        case let .colorMatrix(existing):
+            return existing.count == 12 ? existing : nil
+        default:
+            return nil
+        }
+        return m
+    }
+
+    public static func fuseColorFilters(_ filters: [ImageFilter]) -> [ImageFilter] {
+        var result: [ImageFilter] = []
+        var pendingMatrix: [Double]?
+        var pendingFirst: ImageFilter?
+        var pendingCount = 0
+
+        func flush() {
+            if pendingCount == 1, let first = pendingFirst {
+                result.append(first)
+            } else if pendingCount > 1, let matrix = pendingMatrix {
+                result.append(.colorMatrix(matrix))
+            }
+            pendingMatrix = nil
+            pendingFirst = nil
+            pendingCount = 0
+        }
+
+        for filter in filters {
+            if let m = colorMatrix(for: filter) {
+                if let existing = pendingMatrix {
+                    pendingMatrix = multiplyColorMatrices(m, existing)
+                } else {
+                    pendingMatrix = m
+                    pendingFirst = filter
+                }
+                pendingCount += 1
+            } else {
+                flush()
+                result.append(filter)
+            }
+        }
+        flush()
+        return result
+    }
+
     private func perform<Value: Sendable>(_ work: @escaping @Sendable () throws -> Value) async throws -> Value {
         try await withCheckedThrowingContinuation { continuation in
             queue.async {
@@ -260,7 +419,7 @@ public final class ImageProcessor: @unchecked Sendable {
 
         var operation = ipobs_bench_op_t()
         switch filter {
-        case let .blur(radius), let .blurDirect(radius):
+        case let .blur(radius), let .blurSeamless(radius), let .blurDirect(radius):
             guard (0...Int(Int32.max / 2)).contains(radius) else { throw ProcessingError.invalidRadius }
             operation.operation = Int32(IPOBS_OP_BLUR)
             operation.radius = Int32(radius)
@@ -268,13 +427,11 @@ public final class ImageProcessor: @unchecked Sendable {
             operation.operation = Int32(IPOBS_OP_RESIZE)
         case .grayscale:
             operation.operation = Int32(IPOBS_OP_GRAYSCALE)
-        case let .sharpen(amount, radius, threshold):
+        case let .sharpen(amount, radius, threshold), let .sharpenSeamless(amount, radius, threshold):
             operation.operation = Int32(IPOBS_OP_SHARPEN)
             operation.amount = amount
             operation.sigma = radius
             operation.threshold = Int32(clamping: threshold)
-        case .composite:
-            operation.operation = Int32(IPOBS_OP_COMPOSITE)
         case let .brightnessContrast(brightness, contrast):
             guard ImageFilter.brightnessRange.contains(brightness), ImageFilter.contrastRange.contains(contrast)
             else { throw ProcessingError.invalidParameter }
@@ -285,7 +442,7 @@ public final class ImageProcessor: @unchecked Sendable {
             operation.operation = Int32(IPOBS_OP_INVERT)
         case .sepia:
             operation.operation = Int32(IPOBS_OP_SEPIA)
-        case .sobel:
+        case .sobel, .sobelSeamless:
             operation.operation = Int32(IPOBS_OP_SOBEL)
         case let .tint(red, green, blue, amount):
             operation.operation = Int32(IPOBS_OP_TINT)
@@ -293,7 +450,8 @@ public final class ImageProcessor: @unchecked Sendable {
             operation.green = Int32(green)
             operation.blue = Int32(blue)
             operation.tint_amount = amount
-        case .transform, .crop:
+        case .colorMatrix, .colorMatrixBlur, .colorMatrixGamma, .hueSaturation, .gaussianBlur, .bilateral, .levelsGamma, .vignette, .filmGrain,
+             .transform, .crop:
             throw ProcessingError.invalidParameter
         }
 
@@ -333,7 +491,7 @@ public final class ImageProcessor: @unchecked Sendable {
         guard grid.isValid else { throw ProcessingError.invalidGrid }
 
         switch filter {
-        case let .blur(radius), let .blurDirect(radius):
+        case let .blur(radius), let .blurSeamless(radius), let .blurDirect(radius):
             guard (0...Int(Int32.max / 2)).contains(radius) else { throw ProcessingError.invalidRadius }
         case let .resizeDirect(width, height):
             guard width > 0, height > 0,
@@ -354,11 +512,34 @@ public final class ImageProcessor: @unchecked Sendable {
                   ImageFilter.tintChannelRange.contains(blue),
                   ImageFilter.tintAmountRange.contains(amount)
             else { throw ProcessingError.invalidParameter }
+        case let .colorMatrix(matrix):
+            guard matrix.count == 12 else { throw ProcessingError.invalidParameter }
+        case let .colorMatrixBlur(matrix, radius):
+            guard matrix.count == 12 else { throw ProcessingError.invalidParameter }
+            guard (0...Int(Int32.max / 2)).contains(radius) else { throw ProcessingError.invalidRadius }
+        case let .colorMatrixGamma(matrix, gamma, blurRadius):
+            guard matrix.count == 12, gamma >= 0.1, gamma <= 5.0 else { throw ProcessingError.invalidParameter }
+            guard (0...Int(Int32.max / 2)).contains(blurRadius) else { throw ProcessingError.invalidRadius }
+        case let .gaussianBlur(sigma):
+            guard sigma > 0, sigma <= 100 else { throw ProcessingError.invalidParameter }
+        case let .bilateral(spatialSigma, rangeSigma):
+            guard spatialSigma > 0, spatialSigma <= 16, rangeSigma > 0, rangeSigma <= 200
+            else { throw ProcessingError.invalidParameter }
+        case let .levelsGamma(blackPoint, whitePoint, gamma):
+            guard blackPoint >= 0, whitePoint <= 255, blackPoint < whitePoint, gamma >= 0.1, gamma <= 5.0
+            else { throw ProcessingError.invalidParameter }
+        case let .vignette(strength, radius):
+            guard (0.0...1.0).contains(strength), (0.1...1.5).contains(radius)
+            else { throw ProcessingError.invalidParameter }
+        case let .filmGrain(amount, _):
+            guard (0.0...1.0).contains(amount) else { throw ProcessingError.invalidParameter }
+        case .hueSaturation:
+            break
         case let .crop(rect):
             guard rect.x >= 0, rect.y >= 0, rect.width > 0, rect.height > 0,
                   rect.x <= buffer.width - rect.width, rect.y <= buffer.height - rect.height
             else { throw ProcessingError.invalidSize }
-        case .resize, .grayscale, .sharpen, .composite, .invert, .sepia, .sobel, .transform:
+        case .resize, .grayscale, .sharpen, .sharpenSeamless, .invert, .sepia, .sobel, .sobelSeamless, .transform:
             break
         }
 
@@ -444,6 +625,8 @@ public final class ImageProcessor: @unchecked Sendable {
         switch filter {
         case let .blur(radius):
             return ipsdk_process_blur(&image, Int32(radius), rows, cols)
+        case let .blurSeamless(radius):
+            return ipsdk_process_blur_seamless_ex(&image, Int32(radius), rows, cols, nil)
         case .resize:
             return ipsdk_process_resize(&image, rows, cols)
         case let .resizeTiled(width, height):
@@ -452,8 +635,8 @@ public final class ImageProcessor: @unchecked Sendable {
             return ipsdk_process_grayscale(&image, rows, cols)
         case let .sharpen(amount, radius, threshold):
             return ipsdk_process_sharpen(&image, amount, radius, Int32(clamping: threshold), rows, cols)
-        case .composite:
-            return ipsdk_process_composite(&image, rows, cols)
+        case let .sharpenSeamless(amount, radius, threshold):
+            return ipsdk_process_sharpen_seamless_ex(&image, amount, radius, Int32(clamping: threshold), rows, cols, nil)
         case let .brightnessContrast(brightness, contrast):
             return ipsdk_process_brightness_contrast(&image, Int32(brightness), contrast, rows, cols)
         case .invert:
@@ -462,8 +645,34 @@ public final class ImageProcessor: @unchecked Sendable {
             return ipsdk_process_sepia(&image, rows, cols)
         case .sobel:
             return ipsdk_process_sobel(&image, rows, cols)
+        case .sobelSeamless:
+            return ipsdk_process_sobel_seamless_ex(&image, rows, cols, nil)
         case let .tint(red, green, blue, amount):
             return ipsdk_process_tint(&image, Int32(red), Int32(green), Int32(blue), amount, rows, cols)
+        case let .colorMatrix(matrix):
+            return matrix.withUnsafeBufferPointer { ptr in
+                ipsdk_process_color_matrix(&image, ptr.baseAddress, rows, cols)
+            }
+        case let .colorMatrixBlur(matrix, radius):
+            return matrix.withUnsafeBufferPointer { ptr in
+                ipsdk_process_color_matrix_blur_ex(&image, ptr.baseAddress, Int32(radius), rows, cols, nil)
+            }
+        case let .colorMatrixGamma(matrix, gamma, blurRadius):
+            return matrix.withUnsafeBufferPointer { ptr in
+                ipsdk_process_color_matrix_gamma_ex(&image, ptr.baseAddress, gamma, Int32(blurRadius), rows, cols, nil)
+            }
+        case let .hueSaturation(hue, saturation):
+            return ipsdk_process_hue_saturation_ex(&image, hue, saturation, rows, cols, nil)
+        case let .gaussianBlur(sigma):
+            return ipsdk_process_gaussian_blur_ex(&image, sigma, rows, cols, nil)
+        case let .bilateral(spatialSigma, rangeSigma):
+            return ipsdk_process_bilateral_ex(&image, spatialSigma, rangeSigma, rows, cols, nil)
+        case let .levelsGamma(blackPoint, whitePoint, gamma):
+            return ipsdk_process_levels_gamma_ex(&image, Int32(blackPoint), Int32(whitePoint), gamma, rows, cols, nil)
+        case let .vignette(strength, radius):
+            return ipsdk_process_vignette_ex(&image, strength, radius, rows, cols, nil)
+        case let .filmGrain(amount, seed):
+            return ipsdk_process_film_grain_ex(&image, amount, seed, rows, cols, nil)
         case .blurDirect, .resizeDirect, .transform, .crop:
             return -1
         }
@@ -483,6 +692,8 @@ public final class ImageProcessor: @unchecked Sendable {
             switch filter {
             case let .blur(radius):
                 return ipobs_process_blur(&image, Int32(radius), rows, cols, tileCallback, context, &report)
+            case let .blurSeamless(radius):
+                return ipobs_process_blur_seamless(&image, Int32(radius), rows, cols, tileCallback, context, &report)
             case .resize:
                 return ipobs_process_resize(&image, rows, cols, tileCallback, context, &report)
             case let .resizeTiled(width, height):
@@ -495,8 +706,10 @@ public final class ImageProcessor: @unchecked Sendable {
                 return ipobs_process_sharpen(
                     &image, amount, radius, Int32(clamping: threshold), rows, cols, tileCallback, context, &report
                 )
-            case .composite:
-                return ipobs_process_composite(&image, rows, cols, tileCallback, context, &report)
+            case let .sharpenSeamless(amount, radius, threshold):
+                return ipobs_process_sharpen_seamless(
+                    &image, amount, radius, Int32(clamping: threshold), rows, cols, tileCallback, context, &report
+                )
             case let .brightnessContrast(brightness, contrast):
                 return ipobs_process_brightness_contrast(
                     &image, Int32(brightness), contrast, rows, cols, tileCallback, context, &report
@@ -507,10 +720,46 @@ public final class ImageProcessor: @unchecked Sendable {
                 return ipobs_process_sepia(&image, rows, cols, tileCallback, context, &report)
             case .sobel:
                 return ipobs_process_sobel(&image, rows, cols, tileCallback, context, &report)
+            case .sobelSeamless:
+                return ipobs_process_sobel_seamless(&image, rows, cols, tileCallback, context, &report)
             case let .tint(red, green, blue, amount):
                 return ipobs_process_tint(
                     &image, Int32(red), Int32(green), Int32(blue), amount, rows, cols, tileCallback, context, &report
                 )
+            case let .colorMatrix(matrix):
+                return matrix.withUnsafeBufferPointer { ptr in
+                    ipobs_process_color_matrix(&image, ptr.baseAddress, rows, cols, tileCallback, context, &report)
+                }
+            case let .colorMatrixBlur(matrix, radius):
+                return matrix.withUnsafeBufferPointer { ptr in
+                    ipobs_process_color_matrix_blur(
+                        &image, ptr.baseAddress, Int32(radius), rows, cols, tileCallback, context, &report
+                    )
+                }
+            case let .colorMatrixGamma(matrix, gamma, blurRadius):
+                return matrix.withUnsafeBufferPointer { ptr in
+                    ipobs_process_color_matrix_gamma(
+                        &image, ptr.baseAddress, gamma, Int32(blurRadius), rows, cols, tileCallback, context, &report
+                    )
+                }
+            case let .hueSaturation(hue, saturation):
+                return ipobs_process_hue_saturation(
+                    &image, hue, saturation, rows, cols, tileCallback, context, &report
+                )
+            case let .gaussianBlur(sigma):
+                return ipobs_process_gaussian_blur(&image, sigma, rows, cols, tileCallback, context, &report)
+            case let .bilateral(spatialSigma, rangeSigma):
+                return ipobs_process_bilateral(
+                    &image, spatialSigma, rangeSigma, rows, cols, tileCallback, context, &report
+                )
+            case let .levelsGamma(blackPoint, whitePoint, gamma):
+                return ipobs_process_levels_gamma(
+                    &image, Int32(blackPoint), Int32(whitePoint), gamma, rows, cols, tileCallback, context, &report
+                )
+            case let .vignette(strength, radius):
+                return ipobs_process_vignette(&image, strength, radius, rows, cols, tileCallback, context, &report)
+            case let .filmGrain(amount, seed):
+                return ipobs_process_film_grain(&image, amount, seed, rows, cols, tileCallback, context, &report)
             case .blurDirect, .resizeDirect, .transform, .crop:
                 return -1
             }
@@ -536,6 +785,14 @@ public final class ImageProcessor: @unchecked Sendable {
         )
 
         let observed = collector != nil
+        let nativeCancel = collector?.cancellation != nil ? ipsdk_cancel_create() : nil
+        collector?.cancellation?.attachNativeCancel(nativeCancel)
+        defer {
+            collector?.cancellation?.attachNativeCancel(nil)
+            if let nativeCancel { ipsdk_cancel_destroy(nativeCancel) }
+        }
+        var progress = ipsdk_progress_t(on_tile: nil, context: nil, cancel: nativeCancel)
+
         let status: Int32 = buffer.data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Int32 in
             guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return -1 }
             var source = SDK_Image_t(
@@ -546,6 +803,23 @@ public final class ImageProcessor: @unchecked Sendable {
             )
             switch filter {
             case let .blurDirect(radius):
+                if nativeCancel != nil {
+                    let t0 = DispatchTime.now().uptimeNanoseconds
+                    let rc = ipsdk_blur_direct_ex(&source, &destination, Int32(radius), &progress)
+                    let elapsed = DispatchTime.now().uptimeNanoseconds - t0
+                    if observed && report.capacity > 0 && report.tiles != nil {
+                        report.count = 1
+                        report.tiles.pointee.end_ns = elapsed
+                        report.tiles.pointee.duration_ns = elapsed
+                        report.tiles.pointee.state = rc == 0 ? Int32(IPOBS_STATE_DONE) : Int32(IPOBS_STATE_SKIPPED)
+                        report.summary.elapsed_ns = elapsed
+                        report.summary.work_ns = elapsed
+                        report.summary.workers_used = 1
+                        report.summary.workers_busy = 1
+                        report.summary.finished = rc == 0 ? 1 : 0
+                    }
+                    return rc == Int32(IPSDK_CANCELLED) ? Int32(IPOBS_CANCELLED) : rc
+                }
                 return observed
                     ? ipobs_blur_direct(&source, &destination, Int32(radius), &report)
                     : ipsdk_blur_direct(&source, &destination, Int32(radius))
@@ -562,8 +836,10 @@ public final class ImageProcessor: @unchecked Sendable {
                 return observed
                     ? ipobs_transform_direct(&source, &destination, transform.rawValue, &report)
                     : ipsdk_transform_direct(&source, &destination, transform.rawValue)
-            case .blur, .resize, .resizeTiled, .grayscale, .sharpen, .composite,
-                 .brightnessContrast, .invert, .sepia, .sobel, .tint:
+            case .blur, .blurSeamless, .resize, .resizeTiled, .grayscale, .sharpen, .sharpenSeamless,
+                 .brightnessContrast, .invert, .sepia, .sobel, .sobelSeamless, .tint,
+                 .hueSaturation, .gaussianBlur, .bilateral, .levelsGamma, .vignette, .filmGrain,
+                 .colorMatrix, .colorMatrixBlur, .colorMatrixGamma:
                 return -1
             }
         }
@@ -684,7 +960,7 @@ private let tileCallback: ipobs_callback_t = { event, context in
 private final class TraceCollector: @unchecked Sendable {
     let capturesPixels: Bool
     private let observer: TileObserver?
-    private let cancellation: ProcessingCancellation?
+    let cancellation: ProcessingCancellation?
 
     init(observer: TileObserver?, capturesPixels: Bool = false, cancellation: ProcessingCancellation? = nil) {
         self.observer = observer

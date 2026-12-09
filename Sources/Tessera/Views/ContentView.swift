@@ -11,6 +11,9 @@ struct ContentView: View {
                     DocumentTabBar()
                 }
                 CanvasView()
+                if model.showTimeline {
+                    WorkerTimelineView()
+                }
                 if model.showHistory {
                     HistoryPanel()
                 }
@@ -64,29 +67,20 @@ struct ContentView: View {
                 .help("Before/after curtain: drag the divider across the image (\u{21E7}\u{2318}B)")
                 .disabled(!model.canCompare)
 
-                Toggle(isOn: $model.showTiles) {
-                    Label("Tiles", systemImage: "square.grid.3x3")
-                }
-                .help("Show the tiles of the current step and the worker that processed each (\u{2318}G)")
-                .disabled(!model.hasImage)
-
-                Toggle(isOn: $model.showWorkers) {
-                    Label("Workers", systemImage: "cpu")
-                }
-                .help("Show the tiles being processed while the SDK works (\u{2325}\u{2318}G)")
-
-                Toggle(isOn: $model.showHistory) {
-                    Label("History", systemImage: "clock.arrow.circlepath")
-                }
-                .help("Show or hide the history strip under the image (\u{2318}Y)")
-
-                Button {
-                    model.replayCurrentStep()
+                Menu {
+                    Toggle("Show Tile Grid", isOn: $model.showTiles)
+                        .disabled(!model.hasImage)
+                    Toggle("Animate Workers", isOn: $model.showWorkers)
+                    Toggle("Worker Timeline", isOn: $model.showTimeline)
+                        .disabled(!model.hasImage)
+                    Toggle("History Strip", isOn: $model.showHistory)
+                    Divider()
+                    Button("Replay Tiles") { model.replayCurrentStep() }
+                        .disabled(!model.canReplay)
                 } label: {
-                    Label("Replay", systemImage: "play.circle")
+                    Label("View", systemImage: "eye")
                 }
-                .help("Replay how the SDK's workers processed this step (\u{2318}R)")
-                .disabled(!model.canReplay)
+                .help("Canvas overlays, worker timeline, history, and replay")
 
                 ControlGroup {
                     Button {
@@ -172,6 +166,13 @@ struct StatusBar: View {
 
             Spacer(minLength: 12)
 
+            if model.hasImage {
+                QuickImageActions()
+                    .fixedSize()
+                    .layoutPriority(1)
+                Spacer(minLength: 12)
+            }
+
             if let step = model.currentStep, let timing = step.timingText, let work = step.workText {
                 HStack(spacing: 6) {
                     Circle()
@@ -197,5 +198,59 @@ struct StatusBar: View {
                 .fill(Theme.hairline)
                 .frame(height: 1)
         }
+    }
+}
+
+/// Rotate, flip and crop as one-click icons in the status bar. The full controls stay in the Image tab;
+/// these sit below the canvas so the image itself keeps its size and nothing is drawn over it.
+struct QuickImageActions: View {
+    @EnvironmentObject private var model: AppModel
+
+    private static let transforms: [ImageTransform] = [.rotateLeft, .rotateRight, .flipHorizontal, .flipVertical]
+
+    private var hasSelection: Bool { !model.cropCoversImage }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ForEach(Self.transforms, id: \.self) { transform in
+                Button {
+                    model.apply(.transform(transform))
+                } label: {
+                    Image(systemName: transform.symbol)
+                        .font(.system(size: 12))
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .help(transform.title)
+                .disabled(!model.canApply)
+            }
+
+            Rectangle()
+                .fill(Theme.hairline)
+                .frame(width: 1, height: 14)
+
+            Button {
+                if hasSelection {
+                    model.applyCrop()
+                } else {
+                    model.toggleCropMode()
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: hasSelection ? "checkmark" : "crop")
+                        .font(.system(size: 11, weight: hasSelection ? .semibold : .regular))
+                    Text("Crop")
+                }
+                .foregroundStyle(hasSelection || model.cropMode ? Theme.crop : .secondary)
+                .contentShape(Rectangle())
+            }
+            .help(
+                hasSelection
+                    ? "Crop to the selection (\u{2318}\u{21A9})"
+                    : (model.cropMode ? "Crop selection is on: drag on the image (\u{2318}K)" : "Select a crop area (\u{2318}K)")
+            )
+            .disabled(hasSelection ? !model.canCrop : model.isBusy)
+        }
+        .buttonStyle(.plain)
     }
 }

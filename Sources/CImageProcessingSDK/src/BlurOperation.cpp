@@ -1,8 +1,8 @@
 #include "BlurOperation.h"
+#include "ImageProcessor.h"
 #include <cstdlib>
 #include <cstring>
 #include <vector>
-#include <cstdlib>
 #include <algorithm>
 
 
@@ -10,7 +10,16 @@ BlurOperation::BlurOperation(int r) : radius(r) {}
 
 
 void BlurOperation::apply(const SDK_Image_t* src, SDK_Image_t* dst) const {
-    if (!src || !src->data || src->width <= 0 || src->height <= 0 || !dst) return;
+    applyCancelable(src, dst, nullptr);
+}
+
+bool BlurOperation::applyCancelable(const SDK_Image_t* src, SDK_Image_t* dst, const ipsdk_cancel* cancel) const {
+    if (!src || !src->data || src->width <= 0 || src->height <= 0 || !dst) return false;
+
+    const auto is_cancelled = [cancel] {
+        return cancel && cancel->requested.load(std::memory_order_acquire);
+    };
+    if (is_cancelled()) return false;
 
     const int w = src->width;
     const int h = src->height;
@@ -18,26 +27,21 @@ void BlurOperation::apply(const SDK_Image_t* src, SDK_Image_t* dst) const {
     const int r = radius;
     const int size = w * h * c;
 
-    dst->width = w;
-    dst->height = h;
-    dst->channels = c;
-    if (dst->data) std::free(dst->data);
-    dst->data = static_cast<unsigned char*>(std::malloc(size));
-    if (!dst->data) return;
-
-    // Temporary buffer 
+    // Temporary buffer
     std::vector<unsigned char> tmp(size);
 
-    auto blur = [&](const unsigned char* in, unsigned char* out, 
-                      int len, int lines, int stride, int line_stride) {
+    auto blur = [&](const unsigned char* in, unsigned char* out,
+                    int len, int lines, int stride, int line_stride) -> bool {
         for (int line = 0; line < lines; ++line) {
-            int sums[4] = {0}; 
+            if ((line & 15) == 0 && is_cancelled()) return false;
+
+            int sums[4] = {0};
             int count = 0;
-            
+
             const unsigned char* in_line = in + line * line_stride;
             unsigned char* out_line = out + line * line_stride;
 
-            // Initialize window 
+            // Initialize window
             int initial_r = std::min(r, len - 1);
             for (int i = 0; i <= initial_r; ++i) {
                 for (int ch = 0; ch < c; ++ch) sums[ch] += in_line[i * stride + ch];
@@ -61,12 +65,26 @@ void BlurOperation::apply(const SDK_Image_t* src, SDK_Image_t* dst) const {
                 }
             }
         }
+        return true;
     };
 
-    // horizontal blur 
-    blur(src->data, tmp.data(), w, h, c, w * c);
+    // horizontal blur
+    if (!blur(src->data, tmp.data(), w, h, c, w * c)) return false;
 
-    // vertical blur 
-    blur(tmp.data(), dst->data, h, w, w * c, c);
+    unsigned char* out_buf = static_cast<unsigned char*>(std::malloc(size));
+    if (!out_buf) return false;
+
+    // vertical blur
+    if (!blur(tmp.data(), out_buf, h, w, w * c, c)) {
+        std::free(out_buf);
+        return false;
+    }
+
+    dst->width = w;
+    dst->height = h;
+    dst->channels = c;
+    if (dst->data) std::free(dst->data);
+    dst->data = out_buf;
+    return true;
 }
 
