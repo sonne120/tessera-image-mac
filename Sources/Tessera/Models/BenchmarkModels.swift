@@ -5,7 +5,6 @@ enum BenchmarkOperation: String, CaseIterable, Identifiable {
     case resize = "Resize"
     case grayscale = "Grayscale"
     case sharpen = "Sharpen"
-    case composite = "Composite"
     case brightnessContrast = "Brightness / Contrast"
     case invert = "Invert"
     case sepia = "Sepia"

@@ -287,9 +287,6 @@ int benchmarkRun(const SDK_Image_t* image, const ipobs_bench_op_t& op, int rows,
             status = ipobs_process_sharpen(&copy, op.amount, op.sigma, op.threshold, rows, cols,
                                            nullptr, nullptr, &report);
             break;
-        case IPOBS_OP_COMPOSITE:
-            status = ipobs_process_composite(&copy, rows, cols, nullptr, nullptr, &report);
-            break;
         case IPOBS_OP_BRIGHTNESS_CONTRAST:
             status = ipobs_process_brightness_contrast(&copy, op.brightness, op.contrast, rows, cols,
                                                        nullptr, nullptr, &report);
@@ -318,7 +315,7 @@ int benchmarkRun(const SDK_Image_t* image, const ipobs_bench_op_t& op, int rows,
 }
 
 bool benchmarkRowIsRunnable(const SDK_Image_t* image, const ipobs_bench_op_t& op, const ipobs_bench_row_t& row) {
-    const bool resizes = op.operation == IPOBS_OP_RESIZE || op.operation == IPOBS_OP_COMPOSITE;
+    const bool resizes = op.operation == IPOBS_OP_RESIZE;
     if (row.rows == 0 && row.cols == 0) {
         return op.operation == IPOBS_OP_BLUR || op.operation == IPOBS_OP_RESIZE;
     }
@@ -468,6 +465,97 @@ int ipobs_process_sepia(SDK_Image_t* image, int rows, int cols,
     });
 }
 
+int ipobs_process_blur_seamless(SDK_Image_t* image, int radius, int rows, int cols,
+                                ipobs_callback_t callback, void* context, ipobs_report_t* report) {
+    return run(image, rows, cols, 0, 0, callback, context, report, [&](const ipsdk_progress_t* progress) {
+        return ipsdk_process_blur_seamless_ex(image, radius, rows, cols, progress);
+    });
+}
+
+int ipobs_process_sharpen_seamless(SDK_Image_t* image, double amount, double sigma, int threshold,
+                                   int rows, int cols, ipobs_callback_t callback, void* context,
+                                   ipobs_report_t* report) {
+    return run(image, rows, cols, 0, 0, callback, context, report, [&](const ipsdk_progress_t* progress) {
+        return ipsdk_process_sharpen_seamless_ex(image, amount, sigma, threshold, rows, cols, progress);
+    });
+}
+
+int ipobs_process_sobel_seamless(SDK_Image_t* image, int rows, int cols,
+                                 ipobs_callback_t callback, void* context, ipobs_report_t* report) {
+    return run(image, rows, cols, 0, 0, callback, context, report, [&](const ipsdk_progress_t* progress) {
+        return ipsdk_process_sobel_seamless_ex(image, rows, cols, progress);
+    });
+}
+
+int ipobs_process_color_matrix(SDK_Image_t* image, const double matrix[12], int rows, int cols,
+                               ipobs_callback_t callback, void* context, ipobs_report_t* report) {
+    return run(image, rows, cols, 0, 0, callback, context, report, [&](const ipsdk_progress_t* progress) {
+        return ipsdk_process_color_matrix_ex(image, matrix, rows, cols, progress);
+    });
+}
+
+int ipobs_process_color_matrix_blur(SDK_Image_t* image, const double matrix[12], int radius, int rows, int cols,
+                                    ipobs_callback_t callback, void* context, ipobs_report_t* report) {
+    return run(image, rows, cols, 0, 0, callback, context, report, [&](const ipsdk_progress_t* progress) {
+        return ipsdk_process_color_matrix_blur_ex(image, matrix, radius, rows, cols, progress);
+    });
+}
+
+int ipobs_process_color_matrix_gamma(SDK_Image_t* image, const double matrix[12], double gamma, int blur_radius,
+                                     int rows, int cols, ipobs_callback_t callback, void* context,
+                                     ipobs_report_t* report) {
+    return run(image, rows, cols, 0, 0, callback, context, report, [&](const ipsdk_progress_t* progress) {
+        return ipsdk_process_color_matrix_gamma_ex(image, matrix, gamma, blur_radius, rows, cols, progress);
+    });
+}
+
+int ipobs_process_hue_saturation(SDK_Image_t* image, double hue_degrees, double saturation,
+                                 int rows, int cols, ipobs_callback_t callback, void* context,
+                                 ipobs_report_t* report) {
+    return run(image, rows, cols, 0, 0, callback, context, report, [&](const ipsdk_progress_t* progress) {
+        return ipsdk_process_hue_saturation_ex(image, hue_degrees, saturation, rows, cols, progress);
+    });
+}
+
+int ipobs_process_gaussian_blur(SDK_Image_t* image, double sigma, int rows, int cols,
+                                ipobs_callback_t callback, void* context, ipobs_report_t* report) {
+    return run(image, rows, cols, 0, 0, callback, context, report, [&](const ipsdk_progress_t* progress) {
+        return ipsdk_process_gaussian_blur_ex(image, sigma, rows, cols, progress);
+    });
+}
+
+int ipobs_process_bilateral(SDK_Image_t* image, double spatial_sigma, double range_sigma,
+                            int rows, int cols, ipobs_callback_t callback, void* context,
+                            ipobs_report_t* report) {
+    return run(image, rows, cols, 0, 0, callback, context, report, [&](const ipsdk_progress_t* progress) {
+        return ipsdk_process_bilateral_ex(image, spatial_sigma, range_sigma, rows, cols, progress);
+    });
+}
+
+int ipobs_process_levels_gamma(SDK_Image_t* image, int black_point, int white_point, double gamma,
+                               int rows, int cols, ipobs_callback_t callback, void* context,
+                               ipobs_report_t* report) {
+    return run(image, rows, cols, 0, 0, callback, context, report, [&](const ipsdk_progress_t* progress) {
+        return ipsdk_process_levels_gamma_ex(image, black_point, white_point, gamma, rows, cols, progress);
+    });
+}
+
+int ipobs_process_vignette(SDK_Image_t* image, double strength, double radius,
+                           int rows, int cols, ipobs_callback_t callback, void* context,
+                           ipobs_report_t* report) {
+    return run(image, rows, cols, 0, 0, callback, context, report, [&](const ipsdk_progress_t* progress) {
+        return ipsdk_process_vignette_ex(image, strength, radius, rows, cols, progress);
+    });
+}
+
+int ipobs_process_film_grain(SDK_Image_t* image, double amount, uint32_t seed,
+                             int rows, int cols, ipobs_callback_t callback, void* context,
+                             ipobs_report_t* report) {
+    return run(image, rows, cols, 0, 0, callback, context, report, [&](const ipsdk_progress_t* progress) {
+        return ipsdk_process_film_grain_ex(image, amount, seed, rows, cols, progress);
+    });
+}
+
 int ipobs_process_sobel(SDK_Image_t* image, int rows, int cols,
                         ipobs_callback_t callback, void* context, ipobs_report_t* report) {
     return run(image, rows, cols, 0, 0, callback, context, report, [&](const ipsdk_progress_t* progress) {
@@ -517,13 +605,6 @@ int ipobs_process_sharpen(SDK_Image_t* image, double amount, double sigma, int t
                           ipobs_report_t* report) {
     return run(image, rows, cols, 0, 0, callback, context, report, [&](const ipsdk_progress_t* progress) {
         return ipsdk_process_sharpen_ex(image, amount, sigma, threshold, rows, cols, progress);
-    });
-}
-
-int ipobs_process_composite(SDK_Image_t* image, int rows, int cols,
-                            ipobs_callback_t callback, void* context, ipobs_report_t* report) {
-    return run(image, rows, cols, 300, 300, callback, context, report, [&](const ipsdk_progress_t* progress) {
-        return ipsdk_process_composite_ex(image, rows, cols, progress);
     });
 }
 

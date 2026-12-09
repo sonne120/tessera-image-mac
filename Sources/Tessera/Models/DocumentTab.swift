@@ -9,6 +9,7 @@ struct HistoryStep: Identifiable {
     let buffer: PixelBuffer
     let image: CGImage
     let milliseconds: Double?
+    var filter: ImageFilter? = nil
     var grid: TileGrid? = nil
     var tiles: [TileRun] = []
     var summary: TileSummary? = nil
@@ -33,6 +34,14 @@ struct HistoryStep: Identifiable {
     }
 }
 
+enum CompareTarget: String, CaseIterable, Identifiable {
+    case original = "Original"
+    case previous = "Previous"
+    case pinned = "Pinned"
+
+    var id: String { rawValue }
+}
+
 struct DocumentTab: Identifiable {
     let id = UUID()
     var url: URL?
@@ -40,9 +49,12 @@ struct DocumentTab: Identifiable {
     var steps: [HistoryStep]
     var cursor = 0
     var colorSpace: CGColorSpace
+    var metadata: [String: Any]? = nil
     var zoom: CGFloat?
     var showOriginal = false
     var compare = false
+    var compareTarget: CompareTarget = .original
+    var pinnedCompareStepID: UUID? = nil
     var comparePosition: CGFloat = 0.5
 
     var currentStep: HistoryStep? {
@@ -59,7 +71,18 @@ struct DocumentTab: Identifiable {
 
     var compareImage: CGImage? {
         guard compare, canCompare, !showOriginal else { return nil }
-        return steps.first?.image
+        switch compareTarget {
+        case .original:
+            return steps.first?.image
+        case .previous:
+            return cursor > 0 ? steps[cursor - 1].image : steps.first?.image
+        case .pinned:
+            if let pinnedCompareStepID,
+               let step = steps.first(where: { $0.id == pinnedCompareStepID }) {
+                return step.image
+            }
+            return steps.first?.image
+        }
     }
 
     var suggestedExportName: String {
@@ -74,6 +97,11 @@ struct DocumentTab: Identifiable {
         steps.append(step)
         if steps.count > maxSteps {
             steps.remove(at: 1)
+        }
+        // Trim duplicate `before` CGImages on older steps to keep memory bounded
+        let keepFrom = max(0, steps.count - 2)
+        for i in 0..<keepFrom {
+            steps[i].before = nil
         }
         cursor = steps.count - 1
     }

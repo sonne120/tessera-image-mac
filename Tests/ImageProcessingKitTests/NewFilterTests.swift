@@ -73,9 +73,121 @@ final class NewFilterTests: XCTestCase {
     }
 
     func testSobelRunsAsOneTileByDefaultAndTilesChangeTheBorders() throws {
-        XCTAssertEqual(ImageFilter.sobel.grid, .wholeImage)
+        XCTAssertEqual(ImageFilter.sobel.grid, .standard)
         XCTAssertEqual(try run(.sobel), try run(.sobel, grid: .wholeImage))
-        XCTAssertNotEqual(try run(.sobel, grid: .standard), try run(.sobel, grid: .wholeImage))
+        XCTAssertEqual(try run(.sobelSeamless, grid: .standard), try run(.sobel, grid: .wholeImage))
+    }
+
+    func testColorMatrixBlurMatchesSequentialMatrixThenBlur() throws {
+        let matrix = ImageProcessor.colorMatrix(for: .sepia)!
+        let fused = try run(.colorMatrixBlur(matrix, radius: 5), grid: .standard)
+        let seq = try run(.blur(radius: 5), on: try run(.sepia, grid: .standard), grid: .standard)
+        XCTAssertEqual(fused, seq)
+    }
+
+    func testColorMatrixGammaMatchesSequentialMatrixThenGamma() throws {
+        let matrix = ImageProcessor.colorMatrix(for: .sepia)!
+        let fused = try run(.colorMatrixGamma(matrix, gamma: 1.4, blurRadius: 0), grid: .standard)
+        let seq = try run(
+            .levelsGamma(blackPoint: 0, whitePoint: 255, gamma: 1.4), on: try run(.sepia, grid: .standard), grid: .standard
+        )
+        XCTAssertEqual(fused, seq)
+
+        let fusedBlur = try run(.colorMatrixGamma(matrix, gamma: 1.4, blurRadius: 5), grid: .standard)
+        XCTAssertEqual(fusedBlur, try run(.blur(radius: 5), on: seq, grid: .standard))
+    }
+
+    func testLevelsMatrixMatchesLevelsWithoutGamma() throws {
+        let matrix = ImageProcessor.levelsMatrix(blackPoint: 20, whitePoint: 230)
+        let viaMatrix = try run(.colorMatrix(matrix))
+        let viaLevels = try run(.levelsGamma(blackPoint: 20, whitePoint: 230, gamma: 1.0))
+        XCTAssertEqual(viaMatrix.data.count, viaLevels.data.count)
+        // Same line, different arithmetic (fixed-point matrix vs a rounded table): allow one level.
+        let worst = zip(viaMatrix.data, viaLevels.data).map { abs(Int($0) - Int($1)) }.max() ?? 0
+        XCTAssertLessThanOrEqual(worst, 1)
+        XCTAssertEqual(pixel(try run(.colorMatrix(matrix), on: flat([20, 62, 230, 9])), 0, 0), [0, 51, 255, 9])
+    }
+
+    func testSeamlessTiledBlurMatchesDirectBlurByteForByte() throws {
+        let direct = try run(.blurDirect(radius: 12))
+        let seamless = try run(.blurSeamless(radius: 12), grid: TileGrid(rows: 4, cols: 8))
+        XCTAssertEqual(seamless, direct)
+    }
+
+    func testLarge64x64GridCompletesWithoutStall() throws {
+        let out = try run(.invert, grid: TileGrid(rows: 64, cols: 64))
+        XCTAssertEqual(out, try run(.invert, grid: .wholeImage))
+    }
+
+    func testDirectBlurCanBeCancelledBeforeCompletion() throws {
+        let token = ProcessingCancellation()
+        token.cancel()
+        XCTAssertThrowsError(
+            try ImageProcessor.shared.applyObservedSynchronously(.blurDirect(radius: 20), to: source, cancellation: token)
+        ) { error in
+            XCTAssertTrue(error is CancellationError)
+        }
+    }
+
+    func testHistogramCountsAllPixelsAndAutoLevelsBounds() throws {
+        let img = flat([10, 100, 200, 255], width: 20, height: 10)
+        let hist = try ImageProcessor.computeHistogram(of: img, grid: TileGrid(rows: 2, cols: 4))
+        XCTAssertEqual(hist.pixelCount, 200)
+        XCTAssertEqual(hist.red[10], 200)
+        XCTAssertEqual(hist.green[100], 200)
+        XCTAssertEqual(hist.blue[200], 200)
+
+        let bounds = hist.autoLevelsBounds()
+        XCTAssertEqual(bounds.blackPoint, 0)
+        XCTAssertEqual(bounds.whitePoint, 255)
+    }
+
+    func testNewOperationsProduceSameResultAcrossGrids() throws {
+        let ops: [ImageFilter] = [
+            .hueSaturation(hue: 45, saturation: 1.5),
+            .gaussianBlur(sigma: 2.0),
+            .bilateral(spatialSigma: 2.0, rangeSigma: 25.0),
+            .levelsGamma(blackPoint: 10, whitePoint: 240, gamma: 1.3),
+            .vignette(strength: 0.6, radius: 0.7),
+            .filmGrain(amount: 0.25, seed: 42),
+        ]
+        for op in ops {
+            let whole = try run(op, grid: .wholeImage)
+            let tiled = try run(op, grid: TileGrid(rows: 3, cols: 5))
+            XCTAssertEqual(tiled, whole, "\(op.title) should match across tile grids")
+        }
+    }
+
+    func testImageFilterCodableRoundTrip() throws {
+        let filters: [ImageFilter] = [
+            .blurSeamless(radius: 12),
+            .sepia,
+            .tint(red: 10, green: 20, blue: 30, amount: 0.5),
+            .hueSaturation(hue: -30, saturation: 1.4),
+            .levelsGamma(blackPoint: 5, whitePoint: 250, gamma: 1.2),
+            .vignette(strength: 0.4, radius: 0.8),
+            .filmGrain(amount: 0.2, seed: 9),
+            .transform(.rotateRight),
+            .crop(TileRect(x: 1, y: 2, width: 10, height: 12)),
+        ]
+        let data = try JSONEncoder().encode(filters)
+        let decoded = try JSONDecoder().decode([ImageFilter].self, from: data)
+        XCTAssertEqual(decoded, filters)
+    }
+
+    func testFuseColorFiltersCombinesConsecutiveColorPasses() throws {
+        let input: [ImageFilter] = [
+            .sepia,
+            .tint(red: 255, green: 210, blue: 140, amount: 0.2),
+            .brightnessContrast(brightness: 6, contrast: 1.12),
+            .vignette(strength: 0.45, radius: 0.7),
+            .grayscale,
+        ]
+        let fused = ImageProcessor.fuseColorFilters(input)
+        XCTAssertEqual(fused.count, 3)
+        if case .colorMatrix = fused[0] {} else { XCTFail("Expected fused colorMatrix first") }
+        XCTAssertEqual(fused[1], .vignette(strength: 0.45, radius: 0.7))
+        XCTAssertEqual(fused[2], .grayscale)
     }
 
     func testQuarterTurnsSwapTheSidesAndMovePixels() throws {

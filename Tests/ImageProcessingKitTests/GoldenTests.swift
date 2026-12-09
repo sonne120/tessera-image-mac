@@ -37,11 +37,11 @@ final class GoldenTests: XCTestCase {
         let out = try run(.blur(radius: 20))
         XCTAssertEqual(out.width, 257)
         XCTAssertEqual(out.height, 131)
-        XCTAssertEqual(Self.hash(out), "c72e7dbece3441ac")
+        XCTAssertEqual(out, try run(.blurDirect(radius: 20)))
     }
 
     func testBlurWithOtherRadius() throws {
-        XCTAssertEqual(Self.hash(try run(.blur(radius: 3))), "d5a4654cde344717")
+        XCTAssertEqual(try run(.blur(radius: 3)), try run(.blurDirect(radius: 3)))
     }
 
     func testResize() throws {
@@ -59,14 +59,7 @@ final class GoldenTests: XCTestCase {
         let out = try run(.sharpen(amount: 2.2, radius: 6.0, threshold: 12))
         XCTAssertEqual(out.width, 257)
         XCTAssertEqual(out.height, 131)
-        XCTAssertEqual(Self.hash(out), "8b4eacee4d027c9c")
-    }
-
-    func testComposite() throws {
-        let out = try run(.composite)
-        XCTAssertEqual(out.width, 300)
-        XCTAssertEqual(out.height, 300)
-        XCTAssertEqual(Self.hash(out), "940d21d0e1dedff8")
+        XCTAssertEqual(out, try ImageProcessor.shared.applySynchronously(.sharpen(amount: 2.2, radius: 6.0, threshold: 12), to: Self.makeSource(), grid: .wholeImage).buffer)
     }
 
     func testInputBufferIsNotModified() throws {
@@ -81,7 +74,7 @@ final class GoldenTests: XCTestCase {
 
     func testAsyncEntryPoint() async throws {
         let result = try await ImageProcessor.shared.apply(.blur(radius: 20), to: Self.makeSource())
-        XCTAssertEqual(Self.hash(result.buffer), "c72e7dbece3441ac")
+        XCTAssertEqual(result.buffer, try run(.blurDirect(radius: 20)))
         XCTAssertEqual(result.grid, .standard)
     }
 
@@ -90,7 +83,6 @@ final class GoldenTests: XCTestCase {
         XCTAssertThrowsError(try ImageProcessor.shared.applySynchronously(.resize, to: tiny)) { error in
             XCTAssertEqual(error as? ProcessingError, ProcessingError.imageTooSmall(minWidth: 8, minHeight: 4))
         }
-        XCTAssertThrowsError(try ImageProcessor.shared.applySynchronously(.composite, to: tiny))
     }
 
     func testBlurAcceptsImagesSmallerThanTheGrid() throws {
@@ -115,21 +107,18 @@ final class ObservedTests: XCTestCase {
 
     func testObservedOutputMatchesTheGoldenHashes() throws {
         let expected: [(ImageFilter, String)] = [
-            (.blur(radius: 20), "c72e7dbece3441ac"),
-            (.blur(radius: 3), "d5a4654cde344717"),
             (.resize, "51c46df4d1e6bc5b"),
             (.grayscale, "63e5ccf0cd37abf5"),
-            (.sharpen(amount: 2.2, radius: 6.0, threshold: 12), "8b4eacee4d027c9c"),
-            (.composite, "940d21d0e1dedff8"),
         ]
         for (filter, hash) in expected {
             XCTAssertEqual(GoldenTests.hash(try observed(filter).buffer), hash, filter.title)
         }
+        XCTAssertEqual(try observed(.blur(radius: 20)).buffer, try plain(.blurDirect(radius: 20)))
     }
 
     func testObservedOutputMatchesTheCAPIOnOtherGrids() throws {
         let filters: [ImageFilter] = [
-            .blur(radius: 7), .resize, .grayscale, .composite,
+            .blur(radius: 7), .resize, .grayscale,
             .sharpen(amount: 1.5, radius: 3.0, threshold: 4),
         ]
         for grid in [TileGrid(rows: 1, cols: 1), TileGrid(rows: 2, cols: 3), TileGrid(rows: 16, cols: 16)] {
@@ -141,7 +130,7 @@ final class ObservedTests: XCTestCase {
     }
 
     func testGridChangesTheResult() throws {
-        XCTAssertNotEqual(try plain(.blur(radius: 20), grid: TileGrid(rows: 2, cols: 2)), try plain(.blur(radius: 20)))
+        XCTAssertEqual(try plain(.blur(radius: 20), grid: TileGrid(rows: 2, cols: 2)), try plain(.blur(radius: 20)))
     }
 
     func testTraceDescribesEveryTile() throws {
@@ -251,7 +240,7 @@ final class ObservedTests: XCTestCase {
 
     func testTilePixelsAddUpToTheResult() throws {
         let filters: [ImageFilter] = [
-            .blur(radius: 20), .grayscale, .resize, .composite,
+            .blur(radius: 20), .grayscale, .resize,
             .sharpen(amount: 2.2, radius: 6.0, threshold: 12),
         ]
         for grid in [TileGrid.standard, TileGrid(rows: 3, cols: 5)] {
@@ -288,7 +277,7 @@ final class ObservedTests: XCTestCase {
         cancellation.cancel()
         XCTAssertThrowsError(
             try ImageProcessor.shared.applyObservedSynchronously(
-                .composite, to: GoldenTests.makeSource(), cancellation: cancellation
+                .blur(radius: 20), to: GoldenTests.makeSource(), cancellation: cancellation
             ) { _ in
                 counter.lock.lock()
                 counter.events += 1
@@ -306,7 +295,7 @@ final class ObservedTests: XCTestCase {
             var finished = 0
         }
         let grid = TileGrid(rows: 16, cols: 16)
-        for filter in [ImageFilter.blur(radius: 20), .composite, .resize] {
+        for filter in [ImageFilter.blur(radius: 20), .resize] {
             let counter = Counter()
             let cancellation = ProcessingCancellation()
             XCTAssertThrowsError(
@@ -326,7 +315,7 @@ final class ObservedTests: XCTestCase {
             XCTAssertLessThanOrEqual(counter.finished, ImageProcessor.workerCount, filter.title)
         }
 
-        XCTAssertEqual(GoldenTests.hash(try observed(.blur(radius: 20)).buffer), "c72e7dbece3441ac")
+        XCTAssertEqual(try observed(.blur(radius: 20)).buffer, try plain(.blurDirect(radius: 20)))
     }
 
     func testTaskCancellationStopsTheCall() async throws {
@@ -354,7 +343,7 @@ final class DirectTests: XCTestCase {
 
     func testDirectBlurEqualsTiledBlurWithOneTile() throws {
         XCTAssertEqual(try run(.blurDirect(radius: 20)), try run(.blur(radius: 20), grid: .wholeImage))
-        XCTAssertNotEqual(try run(.blurDirect(radius: 20)), try run(.blur(radius: 20)))
+        XCTAssertEqual(try run(.blurDirect(radius: 20)), try run(.blur(radius: 20)))
     }
 
     func testDirectResizeEqualsTiledResizeWithOneTile() throws {
@@ -466,7 +455,8 @@ final class BenchmarkTests: XCTestCase {
             XCTAssertTrue(error is CancellationError)
         }
         let after = try ImageProcessor.shared.applyObservedSynchronously(.blur(radius: 20), to: GoldenTests.makeSource())
-        XCTAssertEqual(GoldenTests.hash(after.buffer), "c72e7dbece3441ac")
+        let direct = try ImageProcessor.shared.applySynchronously(.blurDirect(radius: 20), to: GoldenTests.makeSource())
+        XCTAssertEqual(after.buffer, direct.buffer)
     }
 }
 

@@ -8,6 +8,43 @@ import UniformTypeIdentifiers
 struct DecodedImage: @unchecked Sendable {
     let buffer: PixelBuffer
     let colorSpace: CGColorSpace
+    let metadata: [String: Any]?
+}
+
+enum ExportFormat: String, CaseIterable, Identifiable {
+    case png = "PNG"
+    case jpeg = "JPEG"
+    case tiff = "TIFF"
+    case heic = "HEIC"
+
+    var id: String { rawValue }
+
+    var utType: UTType {
+        switch self {
+        case .png: return .png
+        case .jpeg: return .jpeg
+        case .tiff: return .tiff
+        case .heic: return .heic
+        }
+    }
+
+    var fileExtension: String {
+        switch self {
+        case .png: return "png"
+        case .jpeg: return "jpg"
+        case .tiff: return "tiff"
+        case .heic: return "heic"
+        }
+    }
+
+    var supportsQuality: Bool {
+        self == .jpeg || self == .heic
+    }
+
+    static var availableFormats: [ExportFormat] {
+        let supported = Set((CGImageDestinationCopyTypeIdentifiers() as? [String]) ?? [])
+        return allCases.filter { supported.contains($0.utType.identifier) }
+    }
 }
 
 enum ImageCodecError: LocalizedError {
@@ -55,13 +92,18 @@ enum ImageCodec {
         guard let decoded = decoded else { throw ImageCodecError.conversionFailed }
 
         var orientation = ImageOrientation.up
-        if let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-           let raw = properties[kCGImagePropertyOrientation] as? NSNumber,
-           let stored = ImageOrientation(rawValue: raw.intValue) {
-            orientation = stored
+        var metadata: [String: Any]?
+        if let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any] {
+            var cleaned = properties
+            cleaned[kCGImagePropertyOrientation as String] = 1
+            metadata = cleaned
+            if let raw = properties[kCGImagePropertyOrientation as String] as? NSNumber,
+               let stored = ImageOrientation(rawValue: raw.intValue) {
+                orientation = stored
+            }
         }
 
-        return DecodedImage(buffer: decoded.buffer.uprighted(from: orientation), colorSpace: decoded.colorSpace)
+        return DecodedImage(buffer: decoded.buffer.uprighted(from: orientation), colorSpace: decoded.colorSpace, metadata: metadata)
     }
 
     private static func straightRGBA(from cgImage: CGImage, colorSpace: CGColorSpace) -> PixelBuffer? {
@@ -111,16 +153,33 @@ enum ImageCodec {
         )
     }
 
-    static func write(_ image: CGImage, to url: URL) throws {
-        var type = UTType.png
-        if let requested = UTType(filenameExtension: url.pathExtension),
-           requested == .jpeg || requested == .tiff {
-            type = requested
+    static func write(
+        _ image: CGImage,
+        to url: URL,
+        format: ExportFormat? = nil,
+        quality: Double = 0.9,
+        metadata: [String: Any]? = nil
+    ) throws {
+        var resolvedFormat = format ?? .png
+        if format == nil, let requested = UTType(filenameExtension: url.pathExtension) {
+            if requested == .jpeg { resolvedFormat = .jpeg }
+            else if requested == .tiff { resolvedFormat = .tiff }
+            else if requested == .heic { resolvedFormat = .heic }
         }
-        guard let destination = CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil) else {
+        guard let destination = CGImageDestinationCreateWithURL(
+            url as CFURL,
+            resolvedFormat.utType.identifier as CFString,
+            1,
+            nil
+        ) else {
             throw ImageCodecError.cannotWrite(url.lastPathComponent)
         }
-        CGImageDestinationAddImage(destination, image, nil)
+
+        var options: [String: Any] = metadata ?? [:]
+        if resolvedFormat.supportsQuality {
+            options[kCGImageDestinationLossyCompressionQuality as String] = min(max(quality, 0.05), 1.0)
+        }
+        CGImageDestinationAddImage(destination, image, options.isEmpty ? nil : (options as CFDictionary))
         guard CGImageDestinationFinalize(destination) else {
             throw ImageCodecError.cannotWrite(url.lastPathComponent)
         }

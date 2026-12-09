@@ -78,6 +78,8 @@ int ipobs_plan(int width, int height, int rows, int cols,
 
 int ipobs_process_blur(SDK_Image_t* image, int radius, int rows, int cols,
                        ipobs_callback_t callback, void* context, ipobs_report_t* report);
+int ipobs_process_blur_seamless(SDK_Image_t* image, int radius, int rows, int cols,
+                                ipobs_callback_t callback, void* context, ipobs_report_t* report);
 int ipobs_process_resize(SDK_Image_t* image, int rows, int cols,
                          ipobs_callback_t callback, void* context, ipobs_report_t* report);
 int ipobs_process_resize_to(SDK_Image_t* image, int width, int height, int rows, int cols,
@@ -87,8 +89,9 @@ int ipobs_process_grayscale(SDK_Image_t* image, int rows, int cols,
 int ipobs_process_sharpen(SDK_Image_t* image, double amount, double sigma, int threshold,
                           int rows, int cols, ipobs_callback_t callback, void* context,
                           ipobs_report_t* report);
-int ipobs_process_composite(SDK_Image_t* image, int rows, int cols,
-                            ipobs_callback_t callback, void* context, ipobs_report_t* report);
+int ipobs_process_sharpen_seamless(SDK_Image_t* image, double amount, double sigma, int threshold,
+                                   int rows, int cols, ipobs_callback_t callback, void* context,
+                                   ipobs_report_t* report);
 
 int ipobs_process_brightness_contrast(SDK_Image_t* image, int brightness, double contrast,
                                       int rows, int cols, ipobs_callback_t callback, void* context,
@@ -99,9 +102,35 @@ int ipobs_process_sepia(SDK_Image_t* image, int rows, int cols,
                         ipobs_callback_t callback, void* context, ipobs_report_t* report);
 int ipobs_process_sobel(SDK_Image_t* image, int rows, int cols,
                         ipobs_callback_t callback, void* context, ipobs_report_t* report);
+int ipobs_process_sobel_seamless(SDK_Image_t* image, int rows, int cols,
+                                 ipobs_callback_t callback, void* context, ipobs_report_t* report);
 int ipobs_process_tint(SDK_Image_t* image, int red, int green, int blue, double amount,
                        int rows, int cols, ipobs_callback_t callback, void* context,
                        ipobs_report_t* report);
+int ipobs_process_color_matrix(SDK_Image_t* image, const double matrix[12], int rows, int cols,
+                               ipobs_callback_t callback, void* context, ipobs_report_t* report);
+int ipobs_process_color_matrix_blur(SDK_Image_t* image, const double matrix[12], int radius, int rows, int cols,
+                                    ipobs_callback_t callback, void* context, ipobs_report_t* report);
+int ipobs_process_color_matrix_gamma(SDK_Image_t* image, const double matrix[12], double gamma, int blur_radius,
+                                     int rows, int cols, ipobs_callback_t callback, void* context,
+                                     ipobs_report_t* report);
+int ipobs_process_hue_saturation(SDK_Image_t* image, double hue_degrees, double saturation,
+                                 int rows, int cols, ipobs_callback_t callback, void* context,
+                                 ipobs_report_t* report);
+int ipobs_process_gaussian_blur(SDK_Image_t* image, double sigma, int rows, int cols,
+                                ipobs_callback_t callback, void* context, ipobs_report_t* report);
+int ipobs_process_bilateral(SDK_Image_t* image, double spatial_sigma, double range_sigma,
+                            int rows, int cols, ipobs_callback_t callback, void* context,
+                            ipobs_report_t* report);
+int ipobs_process_levels_gamma(SDK_Image_t* image, int black_point, int white_point, double gamma,
+                               int rows, int cols, ipobs_callback_t callback, void* context,
+                               ipobs_report_t* report);
+int ipobs_process_vignette(SDK_Image_t* image, double strength, double radius,
+                           int rows, int cols, ipobs_callback_t callback, void* context,
+                           ipobs_report_t* report);
+int ipobs_process_film_grain(SDK_Image_t* image, double amount, uint32_t seed,
+                             int rows, int cols, ipobs_callback_t callback, void* context,
+                             ipobs_report_t* report);
 
 int ipobs_blur_direct(const SDK_Image_t* src, SDK_Image_t* dst, int radius, ipobs_report_t* report);
 int ipobs_resize_direct(const SDK_Image_t* src, SDK_Image_t* dst, int new_w, int new_h,
@@ -116,7 +145,6 @@ enum {
     IPOBS_OP_RESIZE = 1,
     IPOBS_OP_GRAYSCALE = 2,
     IPOBS_OP_SHARPEN = 3,
-    IPOBS_OP_COMPOSITE = 4,
     IPOBS_OP_BRIGHTNESS_CONTRAST = 5,
     IPOBS_OP_INVERT = 6,
     IPOBS_OP_SEPIA = 7,

@@ -90,4 +90,25 @@ final class ColorMatrixTests: XCTestCase {
         let twoStepTint = apply(tint, to: apply(grayscale, to: source))
         XCTAssertLessThanOrEqual(maxDifference(tintedGray, twoStepTint), 1)
     }
+
+    func testSIMDAndScalarPathsProduceIdenticalResults() {
+        let prev = ImageProcessor.isSIMDEnabled
+        defer { ImageProcessor.isSIMDEnabled = prev }
+
+        let sepia = matrix { ipsdk_color_matrix_sepia($0) }
+        let tint = matrix { ipsdk_color_matrix_tint($0, 64, 160, 255, 0.35) }
+
+        ImageProcessor.isSIMDEnabled = true
+        let simdMul = multiply(tint, sepia)
+        let simdOut = apply(simdMul, to: source)
+
+        ImageProcessor.isSIMDEnabled = false
+        let scalarMul = multiply(tint, sepia)
+        let scalarOut = apply(scalarMul, to: source)
+
+        for (a, b) in zip(simdMul, scalarMul) {
+            XCTAssertEqual(a, b, accuracy: 1e-12)
+        }
+        XCTAssertEqual(simdOut, scalarOut)
+    }
 }
